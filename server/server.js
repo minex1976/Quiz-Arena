@@ -3,7 +3,6 @@ const express = require("express");
 const http = require("http");
 const cors = require("cors");
 const jwt = require("jsonwebtoken");
-const bcrypt = require("bcryptjs");
 const multer = require("multer");
 const mammoth = require("mammoth");
 const { Server } = require("socket.io");
@@ -17,6 +16,7 @@ const io = new Server(server, {
 });
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "*" }));
 app.use(express.json({ limit: "2mb" }));
+app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 
 const PORT = Number(process.env.PORT || 3000);
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -31,6 +31,9 @@ if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD === "change-this-p
 
 let db;
 try {
+  if (!process.env.FIREBASE_DATABASE_URL) {
+    throw new Error("FIREBASE_DATABASE_URL is missing. Set it to your Firebase Realtime Database URL.");
+  }
   if (!admin.apps.length) {
     const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
       ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)
@@ -77,8 +80,55 @@ async function requireAdmin(req, res, next) {
     res.status(401).json({ error: "Admin authentication required." });
   }
 }
-function safeCompetition(c) {
-  if (!c) return null;
+function asObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+// Backward-compatible defaults for competitions created by earlier versions.
+// Firebase omits undefined/null fields, so older records may not contain
+// subjectOrder, settings, contestants, subjects, questions, or attempts.
+function normalizeCompetition(raw) {
+  const c = { ...(raw || {}) };
+
+  c.settings = {
+    columns: 10,
+    rows: 4,
+    correctPoints: 10,
+    incorrectPoints: 0,
+    transitionSeconds: 10,
+    resetTurnEachSubject: false,
+    ...asObject(c.settings)
+  };
+
+  c.contestants = asObject(c.contestants);
+  c.subjects = asObject(c.subjects);
+  c.questions = asObject(c.questions);
+  c.attempts = asObject(c.attempts);
+
+  // Prefer the saved order. If it is missing or malformed, reconstruct it
+  // from the subject records without discarding any existing subjects.
+  const savedOrder = Array.isArray(c.subjectOrder) ? c.subjectOrder : [];
+  const existingIds = Object.keys(c.subjects);
+  const validSavedOrder = savedOrder.filter(subjectId => c.subjects[subjectId]);
+  const missingIds = existingIds
+    .filter(subjectId => !validSavedOrder.includes(subjectId))
+    .sort((a, b) => Number(c.subjects[a]?.order ?? 0) - Number(c.subjects[b]?.order ?? 0));
+  c.subjectOrder = [...validSavedOrder, ...missingIds];
+
+  if (!Number.isFinite(Number(c.turnIndex))) c.turnIndex = 0;
+  if (c.currentSubjectId && !c.subjects[c.currentSubjectId]) c.currentSubjectId = null;
+  if (c.currentContestantId && !c.contestants[c.currentContestantId]) c.currentContestantId = null;
+  if (c.activeQuestionId && !c.questions[c.activeQuestionId]) {
+    c.activeQuestionId = null;
+    c.questionDeadline = null;
+  }
+
+  return c;
+}
+
+function safeCompetition(raw) {
+  if (!raw) return null;
+  const c = normalizeCompetition(raw);
   const { questions, ...publicData } = c;
   return publicData;
 }
@@ -86,9 +136,9 @@ function emitCompetition(competitionId, event, data) {
   io.to(`competition:${competitionId}`).emit(event, data);
 }
 async function loadCompetition(competitionId) {
-  const c = await get(`competitions/${competitionId}`);
-  if (!c) throw Object.assign(new Error("Competition not found."), { status: 404 });
-  return c;
+  const raw = await get(`competitions/${competitionId}`);
+  if (!raw) throw Object.assign(new Error("Competition not found."), { status: 404 });
+  return normalizeCompetition(raw);
 }
 function assertEditable(c) {
   if (["running", "paused", "finished"].includes(c.status)) {
@@ -109,11 +159,6 @@ function normalizeQuestion(q, index) {
 app.post("/api/auth/login", async (req, res) => {
   const { username, password } = req.body || {};
   const validUser = username === (process.env.ADMIN_USERNAME || "admin");
-  const validPassword = validUser && await bcrypt.compare(
-    String(password || ""),
-    await bcrypt.hash(process.env.ADMIN_PASSWORD, 10)
-  ).catch(() => false);
-  // Constant-time password comparison is performed below; bcrypt hash comparison is not needed for env password.
   const expected = Buffer.from(String(process.env.ADMIN_PASSWORD));
   const supplied = Buffer.from(String(password || ""));
   const passwordOK = expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
@@ -150,7 +195,7 @@ app.post("/api/competitions", requireAdmin, async (req, res) => {
 });
 app.get("/api/competitions", requireAdmin, async (req, res) => {
   const all = await get("competitions") || {};
-  res.json({ competitions: Object.values(all).map(safeCompetition) });
+  res.json({ competitions: Object.values(asObject(all)).map(safeCompetition).filter(Boolean) });
 });
 app.get("/api/competitions/:id", requireAdmin, async (req, res) => {
   try { const c = await loadCompetition(req.params.id); res.json({ competition: c }); }
@@ -159,9 +204,10 @@ app.get("/api/competitions/:id", requireAdmin, async (req, res) => {
 app.patch("/api/competitions/:id/settings", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id); assertEditable(c);
+    const body = req.body || {};
     const allowed = ["columns","rows","correctPoints","incorrectPoints","transitionSeconds","resetTurnEachSubject"];
     const settings = { ...c.settings };
-    for (const key of allowed) if (req.body[key] !== undefined) settings[key] = req.body[key];
+    for (const key of allowed) if (body[key] !== undefined) settings[key] = body[key];
     settings.columns = Math.max(1, Math.min(20, Number(settings.columns)));
     settings.rows = Math.max(1, Math.min(20, Number(settings.rows)));
     settings.correctPoints = Number(settings.correctPoints);
@@ -201,7 +247,14 @@ app.post("/api/competitions/:id/subjects", requireAdmin, async (req, res) => {
     const name = String(req.body.name || "").trim();
     if (!name) return res.status(400).json({ error: "Subject name is required." });
     const subjectId = id();
-    const subject = { id: subjectId, name, order: Number(req.body.order ?? c.subjectOrder.length), timerSeconds: Math.max(5, Number(req.body.timerSeconds || 30)), questionIds: [], published: false };
+    const subject = {
+      id: subjectId,
+      name,
+      order: Number(req.body.order ?? c.subjectOrder.length),
+      timerSeconds: Math.max(5, Number(req.body.timerSeconds || 30)),
+      questionIds: [],
+      published: false
+    };
     await put(`competitions/${req.params.id}/subjects/${subjectId}`, subject);
     const order = [...(c.subjectOrder || []), subjectId];
     await patch(`competitions/${req.params.id}`, { subjectOrder: order });
@@ -491,8 +544,10 @@ function scheduleTimeout(competitionId, deadline) {
   },delay);
   timeoutHandles.set(competitionId,handle);
 }
-app.use((err,req,res,next)=>{
-  console.error(err);
-  res.status(err.status||400).json({error:err.message||"Request failed."});
+app.use((err, req, res, next) => {
+  console.error("Request failed:", err);
+  if (res.headersSent) return next(err);
+  const status = err.status || (err instanceof SyntaxError && "body" in err ? 400 : 500);
+  res.status(status).json({ error: err.message || "Request failed." });
 });
 server.listen(PORT,()=>console.log(`QuizArena server listening on ${PORT}`));
