@@ -1,81 +1,167 @@
 const params = new URLSearchParams(location.search);
 const competitionId = params.get("id");
 const API = (params.get("api") || location.origin).replace(/\/+$/, "");
-let state = null, tick = null, socket = null, refreshTimer = null;
+let tick = null, socket = null, refreshTimer = null, latestState = null, lastQuestionSnapshot = null;
 const $ = id => document.getElementById(id);
+const letters = ["A", "B", "C", "D", "E", "F"];
 
-function render(s) {
-  if (!s) return;
-  state = s;
-  $("event").textContent = s.name || "QuizArena";
-  $("school").textContent = s.school || "SCHOOL ACADEMIC COMPETITION";
-  $("subject").textContent = s.subject?.name || "Waiting";
-  $("grid").innerHTML = "";
-  (s.questions || []).forEach(q => {
-    const d = document.createElement("div");
-    d.className = "tile" + (q.attempted ? " used" : "") + (s.activeQuestion?.id === q.id ? " active" : "");
-    d.textContent = q.number;
-    $("grid").appendChild(d);
+function make(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined && text !== null) el.textContent = text;
+  return el;
+}
+function formatTime(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+function renderQuestionBoard(s) {
+  const grid = $("grid");
+  grid.replaceChildren();
+  const list = s.questions || [];
+  list.forEach(q => {
+    const tile = make("div", "question-tile" + (q.attempted ? " completed" : "") + (s.activeQuestion?.id === q.id ? " active" : ""), q.number);
+    grid.appendChild(tile);
   });
-  $("players").innerHTML = "";
-  (s.contestants || []).forEach(p => {
-    const d = document.createElement("div"), name = document.createElement("strong"), score = document.createElement("span");
-    d.className = "player"; name.textContent = p.name;
-    score.textContent = `${p.score || 0} points · ${p.correct || 0} correct`;
-    d.append(name, score); $("players").appendChild(d);
+  grid.style.setProperty("--columns", Math.min(5, Math.max(3, Math.ceil(Math.sqrt(Math.max(list.length, 1))))));
+  const current = s.activeQuestion?.number || s.lastResult?.questionNumber || (list.length ? "READY" : "--");
+  $("qnumber").textContent = `${current} / ${list.length || "--"}`;
+}
+function renderPlayers(s) {
+  const players = $("players");
+  players.replaceChildren();
+  const list = [...(s.rankings?.length ? s.rankings : (s.contestants || []))]
+    .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+  $("contestant-count").textContent = `${list.length} PARTICIPANT${list.length === 1 ? "" : "S"}`;
+  list.forEach((p, index) => {
+    const card = make("article", "contestant-card" + (index === 0 && Number(p.score || 0) > 0 ? " leader" : ""));
+    const avatar = make("div", "contestant-avatar", (p.name || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase());
+    const info = make("div", "contestant-info");
+    info.append(make("strong", "contestant-name", p.name || "Contestant"));
+    info.append(make("span", "contestant-meta", `${Number(p.correct || 0)} correct answers`));
+    const score = make("div", "contestant-score", String(Number(p.score || 0)));
+    score.append(make("small", "score-label", "POINTS"));
+    card.append(avatar, info, score);
+    if (index === 0 && Number(p.score || 0) > 0) card.append(make("span", "leader-crown", "★"));
+    players.appendChild(card);
   });
-  const q = s.activeQuestion;
-  clearInterval(tick);
-  if (q) {
-    $("qnumber").textContent = `QUESTION ${q.number}`;
-    $("qtext").textContent = q.text || "";
-    $("options").innerHTML = "";
-    Object.entries(q.options || {}).forEach(([k,v]) => {
-      const d=document.createElement("div"), b=document.createElement("b");
-      d.className="option"; b.textContent=k+"."; d.append(b,document.createTextNode(v)); $("options").appendChild(d);
-    });
-    $("feedback").textContent = `Contestant: ${q.contestantName || s.currentContestant?.name || ""}`;
-    $("feedback").className = "feedback";
-    if (s.status === "paused") {
-      const remaining = Number(s.pausedRemainingMs || 0);
-      $("timer").textContent = `PAUSED · ${Math.ceil(remaining/1000)}s`;
-    } else startClock(q.deadline);
+}
+function renderOptions(q, result) {
+  const options = $("options");
+  options.replaceChildren();
+  const entries = Object.entries(q?.options || {});
+  entries.forEach(([key, value], index) => {
+    const correct = result && String(result.correctAnswer || "").toUpperCase() === String(key).toUpperCase();
+    const chosen = result && String(result.answer || "").toUpperCase() === String(key).toUpperCase();
+    const option = make("div", "answer-option" + (correct ? " correct" : "") + (chosen && !correct ? " chosen-wrong" : ""));
+    option.append(make("span", "answer-letter", `${key || letters[index]}.`));
+    option.append(make("span", "answer-text", value));
+    if (correct) option.append(make("span", "answer-mark", "✓"));
+    options.appendChild(option);
+  });
+}
+function showResult(result) {
+  const banner = $("feedback");
+  banner.className = "result-banner";
+  if (!result) { banner.textContent = "Welcome to QuizArena"; return; }
+  if (result.timedOut) {
+    banner.classList.add("neutral");
+    banner.textContent = `TIME EXPIRED  ·  CORRECT ANSWER: ${result.correctAnswer || "--"}`;
+  } else if (result.correct) {
+    banner.classList.add("good");
+    banner.textContent = `✓  CORRECT ANSWER: ${result.correctAnswer}  ·  ${result.contestantName || "Contestant"}`;
   } else {
-    $("qnumber").textContent = s.status === "paused" ? "PAUSED" : s.status === "finished" ? "FINISHED" : "READY";
-    $("timer").textContent = "--";
-    $("qtext").textContent = s.status === "finished" ? "COMPETITION FINISHED" : s.status === "paused" ? "Competition is paused" : s.lastResult ? `Question completed by ${s.lastResult.contestantName}` : "Waiting for the next question";
-    $("options").innerHTML = "";
-    if (s.lastResult) {
-      $("feedback").textContent = s.lastResult.timedOut ? `TIME EXPIRED · Correct answer: ${s.lastResult.correctAnswer}` : s.lastResult.correct ? `CORRECT · ${s.lastResult.contestantName}` : `INCORRECT · Correct answer: ${s.lastResult.correctAnswer}`;
-      $("feedback").className = "feedback " + (s.lastResult.correct ? "good" : "bad");
-    } else {
-      $("feedback").textContent = s.status === "finished" ? "Congratulations to all contestants!" : "Welcome to QuizArena";
-      $("feedback").className = "feedback";
-    }
+    banner.classList.add("bad");
+    banner.textContent = `CORRECT ANSWER: ${result.correctAnswer || "--"}  ·  ${result.contestantName || "Contestant"} ANSWERED INCORRECTLY`;
   }
 }
 function startClock(deadline) {
-  const update=()=>{ const sec=Math.max(0,Math.ceil((Number(deadline)-Date.now())/1000)); $("timer").textContent=sec+"s"; };
-  update(); tick=setInterval(update,250);
+  clearInterval(tick);
+  const update = () => {
+    const seconds = Math.ceil((Number(deadline) - Date.now()) / 1000);
+    $("timer").textContent = formatTime(seconds);
+    $("timer").classList.toggle("urgent", seconds <= 10);
+  };
+  update();
+  tick = setInterval(update, 250);
+}
+function render(s) {
+  if (!s) return;
+  latestState = s;
+  $("event").textContent = s.name || "QuizArena";
+  $("school").textContent = s.school || "SCHOOL ACADEMIC COMPETITION";
+  $("subject").textContent = s.subject?.name || "Waiting for subject";
+  renderQuestionBoard(s);
+  renderPlayers(s);
+
+  const q = s.activeQuestion;
+  if (q) lastQuestionSnapshot = q;
+  const result = s.lastResult && (!q || String(s.lastResult.questionId) === String(q.id)) ? s.lastResult : null;
+  if (q) {
+    $("question-status").textContent = s.status === "paused" ? "COMPETITION PAUSED" : "LIVE QUESTION";
+    $("question-player").textContent = q.contestantName || s.currentContestant?.name || "";
+    $("qtext").textContent = q.text || "";
+    renderOptions(q, null);
+    showResult(null);
+    if (s.status === "paused") {
+      clearInterval(tick);
+      $("timer").textContent = `PAUSED · ${Math.ceil(Number(s.pausedRemainingMs || 0) / 1000)}s`;
+      $("timer").classList.remove("urgent");
+    } else startClock(q.deadline);
+  } else {
+    clearInterval(tick);
+    $("question-player").textContent = "";
+    $("timer").classList.remove("urgent");
+    $("timer").textContent = "--:--";
+    if (s.status === "finished") {
+      $("question-status").textContent = "COMPETITION FINISHED";
+      $("qtext").textContent = "COMPETITION FINISHED";
+    } else if (s.status === "paused") {
+      $("question-status").textContent = "PAUSED";
+      $("qtext").textContent = "The competition is temporarily paused";
+    } else if (result) {
+      $("question-status").textContent = "QUESTION RESULT";
+      $("qtext").textContent = `Question ${result.questionNumber} completed`;
+    } else {
+      $("question-status").textContent = "GET READY";
+      $("qtext").textContent = "Get ready for the next question";
+    }
+    const resultOptions = result?.options || (lastQuestionSnapshot && String(lastQuestionSnapshot.id) === String(result?.questionId) ? lastQuestionSnapshot.options : null);
+    renderOptions(resultOptions ? { options: resultOptions } : null, result);
+    showResult(result);
+  }
+  const imageBox = $("question-image");
+  imageBox.hidden = !(q && q.imageUrl);
+  imageBox.replaceChildren();
+  if (q?.imageUrl) {
+    const img = document.createElement("img");
+    img.src = q.imageUrl; img.alt = "Question illustration"; img.loading = "eager";
+    imageBox.appendChild(img);
+  }
 }
 async function fetchState() {
   if (!competitionId) return;
   try {
-    const r=await fetch(`${API}/api/public/competitions/${encodeURIComponent(competitionId)}/state`,{cache:"no-store"});
+    const r = await fetch(`${API}/api/public/competitions/${encodeURIComponent(competitionId)}/state`, { cache: "no-store" });
     if (!r.ok) throw new Error(`State request failed (${r.status})`);
-    const d=await r.json(); render(d.state || d);
-  } catch (e) { $("feedback").textContent="Connecting to competition…"; }
+    const d = await r.json();
+    render(d.state || d);
+  } catch (_) {
+    if (!latestState) $("feedback").textContent = "Connecting to the live competition…";
+  }
 }
 if (!competitionId) {
-  $("feedback").textContent="Missing competition ID in the page link.";
+  $("feedback").textContent = "Missing competition ID in the page link.";
   throw new Error("Missing competition ID");
 }
 fetchState();
 if (window.io) {
-  socket=io(API,{transports:["websocket","polling"],reconnection:true});
-  socket.on("connect",()=>{socket.emit("competition:join",{competitionId});fetchState();});
-  socket.on("competition:state",render);
-  ["competition:started","competition:paused","competition:resumed","competition:details","question:opened","answer:result","subject:changed","turn:changed","contestant:added","competition:finished"].forEach(ev=>socket.on(ev,fetchState));
-  socket.on("connect_error",()=>{ $("feedback").textContent="Live connection unavailable. Reconnecting…"; });
+  socket = io(API, { transports: ["websocket", "polling"], reconnection: true });
+  socket.on("connect", () => { socket.emit("competition:join", { competitionId }); fetchState(); });
+  socket.on("competition:state", render);
+  ["competition:started", "competition:paused", "competition:resumed", "competition:details", "question:opened", "subject:changed", "turn:changed", "contestant:added", "competition:finished"].forEach(ev => socket.on(ev, fetchState));
+  socket.on("answer:result", result => { if (lastQuestionSnapshot) lastQuestionSnapshot = { ...lastQuestionSnapshot, options: result.options || lastQuestionSnapshot.options }; fetchState(); });
+  socket.on("connect_error", () => { if (!latestState) $("feedback").textContent = "Live connection unavailable. Reconnecting…"; });
 }
-refreshTimer=setInterval(fetchState,15000);
+refreshTimer = setInterval(fetchState, 15000);
+window.addEventListener("beforeunload", () => { clearInterval(tick); clearInterval(refreshTimer); if (socket) socket.disconnect(); });
