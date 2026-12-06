@@ -104,6 +104,10 @@ function normalizeCompetition(raw) {
   c.subjects = asObject(c.subjects);
   c.questions = asObject(c.questions);
   c.attempts = asObject(c.attempts);
+  if (!c.setupStage) {
+    c.setupStage = c.status !== "draft" ? "results" : (Object.keys(c.contestants).length ? "subjects" : "contestants");
+  }
+  c.history = asObject(c.history);
 
   // Prefer the saved order. If it is missing or malformed, reconstruct it
   // from the subject records without discarding any existing subjects.
@@ -129,7 +133,7 @@ function normalizeCompetition(raw) {
 function safeCompetition(raw) {
   if (!raw) return null;
   const c = normalizeCompetition(raw);
-  const { questions, ...publicData } = c;
+  const { questions, history, ...publicData } = c;
   return publicData;
 }
 function emitCompetition(competitionId, event, data) {
@@ -176,7 +180,7 @@ app.post("/api/competitions", requireAdmin, async (req, res) => {
     if (!name) return res.status(400).json({ error: "Competition name is required." });
     const competitionId = id();
     const c = {
-      id: competitionId, name, school, status: "draft", createdAt: now(),
+      id: competitionId, name, school, status: "draft", setupStage: "contestants", createdAt: now(),
       settings: {
         columns: Math.max(1, Math.min(20, Number(req.body.columns || 10))),
         rows: Math.max(1, Math.min(20, Number(req.body.rows || 4))),
@@ -201,6 +205,30 @@ app.get("/api/competitions/:id", requireAdmin, async (req, res) => {
   try { const c = await loadCompetition(req.params.id); res.json({ competition: c }); }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
+// Competition overview management: edit metadata and explicitly delete a record.
+app.patch("/api/competitions/:id/details", requireAdmin, async (req, res) => {
+  try {
+    const c = await loadCompetition(req.params.id);
+    const name = req.body.name === undefined ? c.name : String(req.body.name || "").trim();
+    const school = req.body.school === undefined ? c.school : String(req.body.school || "").trim();
+    if (!name) return res.status(400).json({ error: "Competition name is required." });
+    await patch(`competitions/${req.params.id}`, { name, school });
+    emitCompetition(req.params.id, "competition:details", { name, school });
+    res.json({ ok: true, name, school });
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+app.delete("/api/competitions/:id", requireAdmin, async (req, res) => {
+  try {
+    const c = await loadCompetition(req.params.id);
+    if (c.status === "running") return res.status(409).json({ error: "Pause or finish the running competition before deleting it." });
+    clearTimeout(timeoutHandles.get(req.params.id));
+    timeoutHandles.delete(req.params.id);
+    emitCompetition(req.params.id, "competition:deleted", { id: req.params.id });
+    await ref(`competitions/${req.params.id}`).remove();
+    res.json({ ok: true, deletedId: req.params.id });
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+
 app.patch("/api/competitions/:id/settings", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id); assertEditable(c);
@@ -228,10 +256,20 @@ app.post("/api/competitions/:id/contestants", requireAdmin, async (req, res) => 
     const contestantId = id();
     const contestant = { id: contestantId, name, school: String(req.body.school || ""), score: 0, correct: 0, missed: 0, attempts: 0, joinedAt: now() };
     await put(`competitions/${req.params.id}/contestants/${contestantId}`, contestant);
+    await patch(`competitions/${req.params.id}`, { setupStage: "contestants" });
     emitCompetition(req.params.id, "contestant:added", contestant);
     res.status(201).json({ contestant });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
+app.post("/api/competitions/:id/setup/submit-contestants", requireAdmin, async (req, res) => {
+  try {
+    const c = await loadCompetition(req.params.id); assertEditable(c);
+    if (!Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant before continuing." });
+    await patch(`competitions/${req.params.id}`, { setupStage: "subjects", contestantsSubmittedAt: now() });
+    res.json({ ok: true, setupStage: "subjects" });
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+
 app.delete("/api/competitions/:id/contestants/:contestantId", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id); assertEditable(c);
@@ -257,7 +295,7 @@ app.post("/api/competitions/:id/subjects", requireAdmin, async (req, res) => {
     };
     await put(`competitions/${req.params.id}/subjects/${subjectId}`, subject);
     const order = [...(c.subjectOrder || []), subjectId];
-    await patch(`competitions/${req.params.id}`, { subjectOrder: order });
+    await patch(`competitions/${req.params.id}`, { subjectOrder: order, setupStage: "subjects" });
     emitCompetition(req.params.id, "subject:added", subject);
     res.status(201).json({ subject });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
@@ -269,7 +307,7 @@ app.patch("/api/competitions/:id/subjects/order", requireAdmin, async (req, res)
     if (!Array.isArray(order) || order.length !== Object.keys(c.subjects || {}).length || order.some(x => !c.subjects[x])) {
       return res.status(400).json({ error: "Order must contain every subject exactly once." });
     }
-    await patch(`competitions/${req.params.id}`, { subjectOrder: order });
+    await patch(`competitions/${req.params.id}`, { subjectOrder: order, setupStage: "subjects" });
     res.json({ subjectOrder: order });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
@@ -302,24 +340,81 @@ app.post("/api/competitions/:id/subjects/:subjectId/questions", requireAdmin, as
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+app.post("/api/competitions/:id/setup/complete", requireAdmin, async (req, res) => {
+  try {
+    const c = await loadCompetition(req.params.id); assertEditable(c);
+    if (!Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant." });
+    if (!(c.subjectOrder || []).length) return res.status(400).json({ error: "Add at least one subject." });
+    for (const sid of c.subjectOrder) {
+      const subject = c.subjects[sid];
+      if (!subject || !subject.published || !(subject.questionIds || []).length) return res.status(400).json({ error: `Publish questions for ${subject?.name || "every subject"} before completing setup.` });
+      if (subject.questionIds.some(qid => !c.questions?.[qid])) return res.status(400).json({ error: `Subject ${subject.name} contains a missing question.` });
+    }
+    await patch(`competitions/${req.params.id}`, { setupStage: "results", setupCompletedAt: now() });
+    res.json({ ok: true, setupStage: "results" });
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+
 // DOCX import: format expects Question 1, A-D lines and Answer: B
 function parseDocxText(text) {
-  const blocks = text.split(/(?=Question\s*\d+\s*[:.)-]?)/i).filter(x => /Question\s*\d+/i.test(x));
-  return blocks.map((block, i) => {
-    const lines = block.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-    const first = lines.shift() || "";
-    const qText = first.replace(/^Question\s*\d+\s*[:.)-]?\s*/i, "").trim() || (lines.shift() || "");
-    const options = {};
-    let answer = "";
-    for (const line of lines) {
-      const m = line.match(/^([ABCD])\s*[.)-]\s*(.+)$/i);
-      if (m) options[m[1].toUpperCase()] = m[2].trim();
-      const a = line.match(/^(?:Correct\s*)?Answer\s*[:=-]\s*([ABCD])\b/i);
-      if (a) answer = a[1].toUpperCase();
+  const source = String(text || "").replace(/\u00a0/g, " ").replace(/\r/g, "\n");
+  const lines = source.split("\n").map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const questions = [];
+  let current = null;
+  let activeOption = null;
+  const questionStart = /^(?:question\s*)?(\d{1,3})\s*[.)\-:]\s*(.*)$/i;
+  const questionWord = /^question\s+(\d+)\s*[:.)\-]?\s*(.*)$/i;
+  const optionStart = /^\(?([a-d])\)?(?:\s*[.)\-:]|\s+)\s*(.+)$/i;
+  const optionLabelOnly = /^\(?([a-d])\)?[.)\-:]?$/i;
+  const answerLine = /^(?:(?:correct\s+)?(?:answer|option)|(?:answer|ans)\s*key|ans|key)\s*[:=\-]?\s*\(?([a-d])\)?\s*$/i;
+  const numberedAnswer = /^(?:answer\s*)?(\d{1,3})\s*[:.)\-]\s*([a-d])\s*$/i;
+
+  function begin(number, body) {
+    current = { number: Number(number), text: String(body || "").trim(), options: {}, answer: "" };
+    questions.push(current); activeOption = null;
+  }
+  for (const line of lines) {
+    let m = line.match(questionWord);
+    if (m) { begin(m[1], m[2]); continue; }
+
+    // A numbered answer-key line is only treated as an answer after the question body has its alternatives.
+    const answerKey = line.match(numberedAnswer);
+    if (answerKey && current && Object.keys(current.options).length >= 2) {
+      const target = questions.find(q => q.number === Number(answerKey[1]));
+      if (target) target.answer = answerKey[2].toUpperCase();
+      continue;
     }
-    return { text: qText, options, answer };
-  });
+
+    const labelOnly = line.match(optionLabelOnly);
+    if (labelOnly && current) { activeOption = labelOnly[1].toUpperCase(); current.options[activeOption] = current.options[activeOption] || ""; continue; }
+
+    const opt = line.match(optionStart);
+    if (opt && current) {
+      const key = opt[1].toUpperCase();
+      current.options[key] = opt[2].trim(); activeOption = key; continue;
+    }
+    const ans = line.match(answerLine);
+    if (ans && current) { current.answer = ans[1].toUpperCase(); activeOption = null; continue; }
+
+    // Standalone question numbers are also common in Word layouts (number on its own line).
+    const bareNumber = line.match(/^(\d{1,3})[.)]?$/);
+    if (bareNumber && (!current || Number(bareNumber[1]) > current.number)) { begin(bareNumber[1], ""); continue; }
+
+    // Numeric question headings: 1. / 1) / 1: and optional "Question 1" prefix.
+    const q = line.match(questionStart);
+    if (q && !/^[a-d]\s*[.)\-:]/i.test(line)) {
+      const nextNumber = Number(q[1]);
+      const isSequential = !current || nextNumber > current.number;
+      if (isSequential) { begin(q[1], q[2]); continue; }
+    }
+
+    if (!current) continue;
+    if (activeOption) current.options[activeOption] += (current.options[activeOption] ? " " : "") + line;
+    else current.text += (current.text ? " " : "") + line;
+  }
+  return questions.filter(q => q.text || Object.keys(q.options).length);
 }
+
 app.post("/api/competitions/:id/subjects/:subjectId/import-docx", requireAdmin, upload.single("document"), async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id); assertEditable(c);
@@ -327,7 +422,7 @@ app.post("/api/competitions/:id/subjects/:subjectId/import-docx", requireAdmin, 
     if (!req.file) return res.status(400).json({ error: "Upload a .docx file using the document field." });
     const result = await mammoth.extractRawText({ buffer: req.file.buffer });
     const questions = parseDocxText(result.value);
-    if (!questions.length) return res.status(422).json({ error: "No questions detected. Use the documented Question 1 / A-D / Answer: B format." });
+    if (!questions.length) return res.status(422).json({ error: "No questions detected. Use numbered questions (1. or Question 1), alternatives A-D (A), a), a., or (A)), and an answer key." });
     const invalid = questions.map((q,i)=>({q,i})).filter(x => !x.q.text || !["A","B","C","D"].every(k=>x.q.options[k]) || !x.q.answer);
     res.json({ detected: questions.length, valid: questions.length-invalid.length, invalid: invalid.map(x=>({question:x.i+1, reason:"Missing question text, one or more A-D alternatives, or answer key."})), questions });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -337,6 +432,7 @@ app.post("/api/competitions/:id/subjects/:subjectId/import-docx", requireAdmin, 
 app.post("/api/competitions/:id/start", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id);
+    if (c.status !== "draft") return res.status(409).json({ error: "Only a draft competition can be started here. Use Restart for a finished competition." });
     if (!Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant." });
     if (!(c.subjectOrder || []).length) return res.status(400).json({ error: "Add at least one subject." });
     for (const sid of c.subjectOrder) {
@@ -345,18 +441,51 @@ app.post("/api/competitions/:id/start", requireAdmin, async (req, res) => {
       if (s.questionIds.some(qid => !c.questions?.[qid])) return res.status(400).json({ error: `Subject ${s.name} has missing questions.` });
     }
     const firstSubjectId = c.subjectOrder[0];
-    await patch(`competitions/${req.params.id}`, { status: "running", currentSubjectId: firstSubjectId, turnIndex: 0, startedAt: now() });
+    await patch(`competitions/${req.params.id}`, { status: "running", setupStage: "results", currentSubjectId: firstSubjectId, turnIndex: 0, currentContestantId: null, startedAt: now() });
     const updated = await loadCompetition(req.params.id);
     emitCompetition(req.params.id, "competition:started", publicState(updated));
     res.json({ ok: true, state: publicState(updated) });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
+app.post("/api/competitions/:id/restart", requireAdmin, async (req, res) => {
+  try {
+    const c = await loadCompetition(req.params.id);
+    if (c.status !== "finished") return res.status(409).json({ error: "Only a finished competition can be restarted as a new run." });
+    if (!(c.subjectOrder || []).length || !Object.keys(c.contestants || {}).length) return res.status(409).json({ error: "Competition setup is incomplete." });
+    const firstSubjectId = c.subjectOrder[0];
+    const runId = id();
+    const snapshot = {
+      runId, startedAt: c.startedAt || null, finishedAt: c.finishedAt || now(), archivedAt: now(),
+      contestants: c.contestants || {}, attempts: c.attempts || {}, questions: c.questions || {},
+      lastResult: c.lastResult || null, currentSubjectId: c.currentSubjectId || null,
+      rankings: rankings(c)
+    };
+    await put(`competitions/${req.params.id}/history/${runId}`, snapshot);
+    const updates = {
+      status: "running", setupStage: "results", currentSubjectId: firstSubjectId, currentContestantId: null,
+      turnIndex: 0, activeQuestionId: null, questionDeadline: null, pausedAt: null, pausedRemainingMs: null,
+      startedAt: now(), finishedAt: null, lastResult: null, attempts: {}
+    };
+    for (const [qid, question] of Object.entries(c.questions || {})) updates[`questions/${qid}/attempted`] = false;
+    for (const [pid] of Object.entries(c.contestants || {})) {
+      updates[`contestants/${pid}/score`] = 0; updates[`contestants/${pid}/correct`] = 0;
+      updates[`contestants/${pid}/missed`] = 0; updates[`contestants/${pid}/attempts`] = 0;
+    }
+    await ref(`competitions/${req.params.id}`).update(updates);
+    clearTimeout(timeoutHandles.get(req.params.id)); timeoutHandles.delete(req.params.id);
+    const updated = await loadCompetition(req.params.id);
+    emitCompetition(req.params.id, "competition:started", publicState(updated));
+    res.json({ ok: true, archivedRunId: runId, state: publicState(updated) });
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+
 app.post("/api/competitions/:id/pause", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id);
     if (c.status !== "running") return res.status(409).json({ error: "Competition is not running." });
     const remainingMs = c.questionDeadline ? Math.max(0, c.questionDeadline-now()) : null;
     await patch(`competitions/${req.params.id}`, { status: "paused", pausedAt: now(), pausedRemainingMs: remainingMs });
+    clearTimeoutHandle(req.params.id);
     emitCompetition(req.params.id, "competition:paused", { remainingMs });
     res.json({ ok: true, remainingMs });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
@@ -475,9 +604,18 @@ app.post("/api/competitions/:id/next-subject", requireAdmin, async (req, res) =>
 });
 app.post("/api/competitions/:id/finish", requireAdmin, async (req, res) => {
   try {
-    const c = await loadCompetition(req.params.id);
-    if (c.activeQuestionId) return res.status(409).json({ error: "Close the active question first." });
-    await patch(`competitions/${req.params.id}`, { status:"finished", finishedAt:now() });
+    let c = await loadCompetition(req.params.id);
+    if (!["running", "paused"].includes(c.status)) return res.status(409).json({ error: "Only a running or paused competition can be finished." });
+    if (c.activeQuestionId) {
+      // Finishing during an open question closes it as a timeout so the answer and score are recorded consistently.
+      if (c.status === "paused") {
+        await patch(`competitions/${req.params.id}`, { status: "running", questionDeadline: now(), pausedRemainingMs: null });
+      }
+      await submitAttempt(req.params.id, "", true);
+      c = await loadCompetition(req.params.id);
+    }
+    await patch(`competitions/${req.params.id}`, { status:"finished", finishedAt:now(), pausedAt:null, pausedRemainingMs:null });
+    clearTimeoutHandle(req.params.id);
     const updated = await loadCompetition(req.params.id);
     const results = rankings(updated);
     emitCompetition(req.params.id, "competition:finished", { results });
@@ -500,7 +638,7 @@ function publicState(c) {
   }).filter(Boolean) : [];
   const active = c.activeQuestionId ? c.questions[c.activeQuestionId] : null;
   return {
-    id:c.id,name:c.name,school:c.school,status:c.status,settings:c.settings,
+    id:c.id,name:c.name,school:c.school,status:c.status,settings:c.settings,pausedRemainingMs:c.pausedRemainingMs || null,
     subject:subject ? {id:subject.id,name:subject.name,timerSeconds:subject.timerSeconds}:null,
     contestants, currentContestantId:c.currentContestantId,
     currentContestant: c.contestants?.[c.currentContestantId] || null,
