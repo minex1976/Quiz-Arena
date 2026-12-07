@@ -30,27 +30,13 @@ function renderQuestionBoard(s) {
   const current = s.activeQuestion?.number || s.lastResult?.questionNumber || (list.length ? "READY" : "--");
   $("qnumber").textContent = `${current} / ${list.length || "--"}`;
 }
-function configureContestantLayout(count) {
-  const players = $("players");
-  const section = players.closest(".contestants-section");
-  const width = Math.max(players.clientWidth, window.innerWidth || 0);
-  const mobile = window.matchMedia("(max-width: 760px)").matches;
-  const compact = count > (mobile ? 8 : 12);
-  const gap = mobile ? 5 : 10;
-  const minCardWidth = mobile ? (compact ? 68 : 88) : (compact ? 145 : 185);
-  const columns = Math.max(1, Math.min(count || 1, Math.floor((Math.max(1, players.clientWidth) + gap) / (minCardWidth + gap))));
-  players.style.setProperty("--contestant-columns", columns);
-  players.style.setProperty("--contestant-rows", Math.max(1, Math.ceil(count / columns)));
-  section?.classList.toggle("dense", compact);
-  section?.classList.toggle("mobile-layout", mobile);
-}
 function renderPlayers(s) {
   const players = $("players");
   players.replaceChildren();
   const list = [...(s.rankings?.length ? s.rankings : (s.contestants || []))]
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+  // CSS automatically creates readable columns and additional rows as needed.
   $("contestant-count").textContent = `${list.length} PARTICIPANT${list.length === 1 ? "" : "S"}`;
-  configureContestantLayout(list.length);
   list.forEach((p, index) => {
     const card = make("article", "contestant-card" + (index === 0 && Number(p.score || 0) > 0 ? " leader" : ""));
     const avatar = make("div", "contestant-avatar", (p.name || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase());
@@ -103,6 +89,18 @@ function startClock(deadline) {
   update();
   tick = setInterval(update, 250);
 }
+function fitQuestionCard(q) {
+  const card = document.querySelector(".question-card");
+  if (!card) return;
+  const questionLength = String(q?.text || "").length;
+  const optionLength = Object.values(q?.options || {}).reduce((sum, value) => sum + String(value || "").length, 0);
+  const totalLength = questionLength + optionLength;
+  const shortViewport = window.innerHeight < 620;
+  card.dataset.density = (totalLength > 430 || (shortViewport && totalLength > 220))
+    ? "ultra"
+    : (totalLength > 210 || shortViewport ? "compact" : "normal");
+}
+
 function render(s) {
   if (!s) return;
   latestState = s;
@@ -121,6 +119,7 @@ function render(s) {
     $("question-status").textContent = s.status === "paused" ? "COMPETITION PAUSED" : "LIVE QUESTION";
     $("question-player").textContent = q.contestantName || s.currentContestant?.name || "";
     $("qtext").textContent = q.text || "";
+    fitQuestionCard(q);
     renderOptions(q, null);
     showResult(null);
     if (s.status === "paused") {
@@ -129,6 +128,8 @@ function render(s) {
       $("timer").classList.remove("urgent");
     } else startClock(q.deadline);
   } else {
+    const card = document.querySelector(".question-card");
+    if (card) card.dataset.density = window.innerHeight < 620 ? "compact" : "normal";
     clearInterval(tick);
     $("question-player").textContent = "";
     $("timer").classList.remove("urgent");
@@ -184,7 +185,5 @@ if (window.io) {
   socket.on("connect_error", () => { if (!latestState) $("feedback").textContent = "Live connection unavailable. Reconnecting…"; });
 }
 refreshTimer = setInterval(fetchState, 15000);
-window.addEventListener("resize", () => {
-  if (latestState) configureContestantLayout((latestState.rankings?.length ? latestState.rankings : (latestState.contestants || [])).length);
-});
+window.addEventListener("resize", () => { if (latestState?.activeQuestion) fitQuestionCard(latestState.activeQuestion); });
 window.addEventListener("beforeunload", () => { clearInterval(tick); clearInterval(refreshTimer); if (socket) socket.disconnect(); });
