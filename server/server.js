@@ -100,12 +100,7 @@ function normalizeCompetition(raw) {
     ...asObject(c.settings)
   };
 
-  const rawContestants = asObject(c.contestants);
-  // The Firebase child key is authoritative. Repair stale/missing `id`
-  // properties in the normalized view so Operator and public clients agree.
-  c.contestants = Object.fromEntries(Object.entries(rawContestants).map(([key, person]) => [
-    key, { ...asObject(person), id: key }
-  ]));
+  c.contestants = asObject(c.contestants);
   const savedContestantOrder = Array.isArray(c.contestantOrder) ? c.contestantOrder : [];
   c.contestantOrder = [...savedContestantOrder.filter(pid => c.contestants[pid]), ...Object.keys(c.contestants).filter(pid => !savedContestantOrder.includes(pid))];
   c.subjects = asObject(c.subjects);
@@ -529,46 +524,61 @@ app.post("/api/competitions/:id/resume", requireAdmin, async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
-async function advanceContestantInOrder(competitionId, requestedId = null) {
+async function selectContestantManually(competitionId, requestedId) {
+  const contestantId = String(requestedId || "").trim();
+  if (!contestantId) throw Object.assign(new Error("Choose a contestant first."), { status:400 });
+
   let chosen = null, failure = null;
   const result = await ref(`competitions/${competitionId}`).transaction(raw => {
-    failure = null; chosen = null;
+    chosen = null;
+    failure = null;
     if (!raw) { failure = { status:404, message:"Competition not found." }; return; }
     const contestants = asObject(raw.contestants);
-    const savedOrder = Array.isArray(raw.contestantOrder) ? raw.contestantOrder : Object.keys(contestants);
-    const ids = [...savedOrder.filter(pid => contestants[pid]), ...Object.keys(contestants).filter(pid => !savedOrder.includes(pid))];
-    if (!ids.length) { failure = { status:400, message:"No contestants registered." }; return; }
-    if (!["running","paused"].includes(raw.status)) { failure = { status:409, message:"Competition is not active." }; return; }
-    if (raw.activeQuestionId) { failure = { status:409, message:"Close the active question before changing contestant." }; return; }
-    if (now() - Number(raw.lastTurnChangeAt || 0) < 900) { failure = { status:429, message:"Please wait a moment before advancing to the next contestant." }; return; }
-    const currentIndex = raw.currentContestantId ? ids.indexOf(raw.currentContestantId) : -1;
-    const nextIndex = currentIndex + 1;
-    if (nextIndex >= ids.length) { failure = { status:409, message:"Every contestant has already had a turn in this round." }; return; }
-    const nextId = ids[nextIndex];
-    if (requestedId && requestedId !== nextId) {
-      failure = { status:409, message:`The next contestant in the registered order is ${contestants[nextId].name}.`, expectedContestantId:nextId };
+    if (!contestants[contestantId]) {
+      failure = { status:404, message:"The selected contestant is not registered in this competition." };
       return;
     }
-    chosen = { ...contestants[nextId], id:nextId, turnIndex:nextIndex };
-    return { ...raw, turnIndex:nextIndex, currentContestantId:nextId, lastTurnChangeAt:now() };
+    if (!["running","paused"].includes(raw.status)) {
+      failure = { status:409, message:"Competition is not active." };
+      return;
+    }
+    if (raw.activeQuestionId) {
+      failure = { status:409, message:"Finish or reveal the current question before selecting another contestant." };
+      return;
+    }
+
+    // Admin choice is authoritative. Do not calculate or enforce registration order.
+    const contestant = contestants[contestantId];
+    const nextTurnIndex = Math.max(0, Number(raw.turnIndex) || 0) + 1;
+    chosen = { ...contestant, id:contestantId, turnIndex:nextTurnIndex };
+    return {
+      ...raw,
+      currentContestantId: contestantId,
+      turnIndex: nextTurnIndex,
+      lastTurnChangeAt: now(),
+      // Remove the previous result overlay as soon as the next contestant is assigned,
+      // so the audience can see and choose from the remaining question cards.
+      lastResult: null
+    };
   }, undefined, false);
-  if (failure) throw Object.assign(new Error(failure.message), { status:failure.status, expectedContestantId:failure.expectedContestantId });
-  if (!result.committed || !chosen) throw Object.assign(new Error("Contestant turn was not changed. Refresh and try again."), { status:409 });
+
+  if (failure) throw Object.assign(new Error(failure.message), { status:failure.status });
+  if (!result.committed || !chosen) {
+    throw Object.assign(new Error("Contestant selection was not saved. Refresh and try again."), { status:409 });
+  }
   return chosen;
 }
-app.post("/api/competitions/:id/next-contestant", requireAdmin, async (req, res) => {
-  try {
-    const next = await advanceContestantInOrder(req.params.id);
-    emitCompetition(req.params.id, "turn:changed", { contestantId:next.id, contestantName:next.name, turnIndex:next.turnIndex });
-    res.json({ contestant:next, turnIndex:next.turnIndex });
-  } catch (e) { res.status(e.status || 400).json({ error:e.message, expectedContestantId:e.expectedContestantId }); }
-});
 app.post("/api/competitions/:id/select-contestant", requireAdmin, async (req, res) => {
   try {
-    const next = await advanceContestantInOrder(req.params.id, String(req.body.contestantId || ""));
-    emitCompetition(req.params.id, "turn:changed", { contestantId:next.id, contestantName:next.name, turnIndex:next.turnIndex });
-    res.json({ contestant:next, turnIndex:next.turnIndex });
-  } catch (e) { res.status(e.status || 400).json({ error:e.message, expectedContestantId:e.expectedContestantId }); }
+    const selected = await selectContestantManually(req.params.id, req.body.contestantId);
+    emitCompetition(req.params.id, "turn:changed", {
+      contestantId:selected.id,
+      contestantName:selected.name,
+      turnIndex:selected.turnIndex,
+      resultCleared:true
+    });
+    res.json({ contestant:selected, turnIndex:selected.turnIndex, resultCleared:true });
+  } catch (e) { res.status(e.status || 400).json({ error:e.message }); }
 });
 app.post("/api/competitions/:id/open-question", requireAdmin, async (req, res) => {
   try {
