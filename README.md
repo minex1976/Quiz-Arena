@@ -1,100 +1,55 @@
-# QuizArena – Stage 1 Foundation
+# QuizArena integrated deployment
 
-This package is the first development milestone: Node.js + Express + Socket.IO + Firebase Realtime Database backend, a basic audience display, and a starter admin panel.
+This package contains the Admin Dashboard, Operator Panel, Audience Display, and the updated Node.js/Firebase backend.
 
-## Important scope note
+## GitHub Pages deployment
 
-This is a foundation build, not the finished competition product. The core server routes and real-time event flow are present. The admin interface is deliberately minimal. A dedicated polished operator panel, visual DOCX review/import workflow, automatic subject exhaustion/transition handling, image upload, audit-log UI, and full test suite are planned for subsequent milestones.
+Upload the contents of this package to the root of the existing `Quiz-Arena` repository, preserving the `admin/` and `client/` folders. The root `index.html` provides a simple project landing page. Enable GitHub Pages from the `main` branch and `/ (root)`.
 
-## Requirements
+- Admin: `https://minex1976.github.io/Quiz-Arena/admin/index.html`
+- Operator: `https://minex1976.github.io/Quiz-Arena/client/operator.html` (the Admin app opens it with the correct competition ID)
+- Audience: `https://minex1976.github.io/Quiz-Arena/client/audience.html` (the Admin app opens it with the correct competition ID)
 
-- Node.js 20+
-- Firebase project with Realtime Database enabled
-- Firebase service account credentials
+## AletCloud backend deployment
 
-## Setup
+Deploy the contents of the `server/` folder as the Node.js service source (so `server.js` and `package.json` are at the service root). Keep the existing environment variables and values unchanged:
 
-1. Create a Firebase project and enable Realtime Database.
-2. In `server/`, copy `.env.example` to `.env`.
-3. The project is preconfigured with `FIREBASE_DATABASE_URL=https://quizarena-85a3f-default-rtdb.firebaseio.com`.
-4. Provide service account credentials using either:
-   - `FIREBASE_SERVICE_ACCOUNT_JSON` as one-line JSON, or
-   - `GOOGLE_APPLICATION_CREDENTIALS` pointing to a service-account JSON file.
-5. Set a strong `ADMIN_PASSWORD` and a random `JWT_SECRET` (at least 32 characters).
-6. Run:
+- `FIREBASE_DATABASE_URL`
+- `FIREBASE_SERVICE_ACCOUNT_JSON`
+- `JWT_SECRET`
+- `ADMIN_PASSWORD`
+- `ADMIN_USERNAME` (optional)
 
-   ```bash
-   npm install
-   npm start
-   ```
+Do not upload `.env`, service-account JSON, or credentials to GitHub. No Firebase rules or database migration is required for these changes. Existing competition records remain in place.
 
-7. The server listens on `PORT` (default 3000). Check `/api/health`.
+## Competition workflow
 
-## Deployment
+1. Create a competition. The Admin app moves to Contestants.
+2. Add contestants and press **Submit contestants & continue**.
+3. Add subjects, import or enter questions, review them, and publish the questions.
+4. Press **Complete setup & continue** after every subject has published questions.
+5. The Results tab opens. **Start competition** opens the Operator Panel and Audience Display with the exact competition ID and API URL already supplied.
 
-Deploy the `server` directory as a Node web service (for example, Render). Add all environment variables in the hosting dashboard. Do not upload `.env` or service-account files to GitHub.
+The setup stage is saved in Firebase and is restored when the Admin page is refreshed.
 
-Host `client/` and `admin/` as static sites. Set the audience page URL with `?id=COMPETITION_ID&api=https://YOUR-SERVER-URL`.
+## Competition management
 
-The starter admin page currently assumes it is served from the same origin as the API. For separate hosting, configure the API base URL in `admin/admin.js`.
+The Overview list supports editing competition details, pausing, resuming, finishing, restarting, and deleting. Pause preserves the remaining time on an active question. Finish preserves the competition records. Deleting is permanent and requires confirmation.
 
-## DOCX question format
+Restart is available for finished competitions. Before a new run begins, the previous contestants, scores, attempts, question-attempted states, and rankings are archived under that competition's `history` record. The current run is then reset while contestants, subjects, questions, and settings remain available. The archived run summaries are visible in the Results tab.
 
-Use one question per block:
+## Audience display layout
 
-Question 1: What is the capital of Ethiopia?
-A. Hawassa
-B. Addis Ababa
-C. Mekelle
-D. Dire Dawa
-Answer: B
+The Audience Display uses a fixed 40-card question board (10 columns × 4 rows on desktop/projectors). The board remains in place while the selected question and its answer choices appear in a centered floating panel above it. Contestants remain in a separate horizontal strip below the board. Smaller screens automatically switch to an 8 × 5 board and a compact contestant strip; the page itself is locked to the available viewport to avoid vertical page scrolling. The Audience Display is read-only; the Operator Panel selects the question and the audience screen updates live.
 
-Question 2: Which word is a noun?
-A. Quickly
-B. Beautiful
-C. Teacher
-D. Running
-Correct Answer: C
+## Contestant turn order
 
-The import endpoint returns a parsed preview. It does not publish automatically. After reviewing the returned JSON, publish the questions using `POST /api/competitions/:id/subjects/:subjectId/questions` with `{ "questions": [...] }`.
+Contestant registration order is saved explicitly in `contestantOrder`. The Operator Panel only enables the next contestant in that order. The backend validates the requested contestant inside a Firebase transaction, prevents concurrent requests from skipping turns, and applies a short anti-double-click interval. Existing competitions without this field automatically receive a compatible order from their existing contestant records; their scores and attempts are not reset.
 
-## Main API routes
+## DOCX question import
 
-- `POST /api/auth/login`
-- `POST /api/competitions`
-- `GET /api/competitions`
-- `GET /api/competitions/:id`
-- `POST /api/competitions/:id/contestants`
-- `POST /api/competitions/:id/subjects`
-- `POST /api/competitions/:id/subjects/:subjectId/import-docx` (multipart field: `document`)
-- `POST /api/competitions/:id/subjects/:subjectId/questions`
-- `POST /api/competitions/:id/start`
-- `POST /api/competitions/:id/next-contestant`
-- `POST /api/competitions/:id/open-question`
-- `POST /api/competitions/:id/submit-answer`
-- `POST /api/competitions/:id/pause`
-- `POST /api/competitions/:id/resume`
-- `POST /api/competitions/:id/next-subject`
-- `POST /api/competitions/:id/finish`
-- `GET /api/competitions/:id/results`
-- `GET /api/public/competitions/:id/state`
+The parser accepts numbered questions such as `1.`, `1)`, `Question 1:`, and standalone question numbers. Alternatives accept `a)`, `A)`, `a.`, `A.`, and `(A)` formats, including wrapped text. Answer lines can use `Answer: B`, `Correct Answer: B`, `Answer Key: B`, `Ans: B`, or numbered answer-key lines such as `1. B`. Imported questions are previewed and must be reviewed before publishing. The Admin Dashboard displays upload progress and extraction stages. After parsing, the server sends an authenticated Socket.IO completion or failure notification to connected Admin sessions, while the upload response also returns the extracted questions and validation summary.
 
-All admin routes require `Authorization: Bearer <token>`.
+## Verification
 
-## Socket.IO
-
-Connect to the server and emit `competition:join` with `{ competitionId }`. The server emits `competition:state` and live updates such as `question:opened`, `answer:result`, `turn:changed`, `subject:changed`, and `competition:finished`.
-
-## Security note
-
-The first milestone uses a single administrator account configured through environment variables. Before a live school event, deploy over HTTPS, restrict CORS to the actual app origins, use strong secrets, secure Firebase rules so clients cannot write directly, and add a separate operator role/token. Never expose Firebase service-account credentials in browser code.
-
-
-## Supplied Firebase project configuration
-
-The browser configuration supplied for Firebase project `quizarena-85a3f` is stored in `client/firebase-config.js`, including the Realtime Database URL and Analytics measurement ID. Analytics initialization is optional. Current competition data operations are intentionally mediated by the Node.js server using Firebase Admin SDK credentials.
-
-Set this environment variable on the server host:
-`FIREBASE_DATABASE_URL=https://quizarena-85a3f-default-rtdb.firebaseio.com`
-
-**Important:** The Firebase web configuration/API key is not an Admin SDK credential. The backend still requires a private Firebase service-account JSON via `FIREBASE_SERVICE_ACCOUNT_JSON` or `GOOGLE_APPLICATION_CREDENTIALS`. Never put the service-account private key in client files or commit it to GitHub.
+JavaScript syntax checks passed for the Admin, Operator, Audience, and server files. Local HTML asset paths were checked. The DOCX parser was tested with the listed alternative and answer-key layouts. A live Firebase/AletCloud end-to-end test was not possible from this environment, so deploy the backend and frontend together and verify with a test competition before a live event.
