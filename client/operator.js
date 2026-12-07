@@ -56,10 +56,13 @@
     $("schoolName").textContent = comp.school || state.school || "School competition";
     $("subjectName").textContent = state.subject?.name || "No active subject";
     statusLabel(state.status);
-    const contestants = Object.values(comp.contestants || {});
+    const contestantIds = Array.isArray(comp.contestantOrder) ? comp.contestantOrder : Object.keys(comp.contestants || {});
+    const contestants = contestantIds.map(id => comp.contestants[id]).filter(Boolean);
     const selectedId = state.currentContestantId || "";
-    $("contestantSelect").innerHTML = `<option value="">Choose contestant</option>` + contestants.map(p =>
-      `<option value="${esc(p.id)}" ${p.id === selectedId ? "selected" : ""}>${esc(p.name)}${p.school ? " · "+esc(p.school) : ""}</option>`
+    const currentIndex = contestants.findIndex(p => p.id === selectedId);
+    const expectedIndex = currentIndex < 0 ? 0 : currentIndex + 1;
+    $("contestantSelect").innerHTML = `<option value="">Choose next contestant in registered order</option>` + contestants.map((p,i) =>
+      `<option value="${esc(p.id)}" ${p.id === selectedId ? "selected" : ""} ${i !== expectedIndex ? "disabled" : ""}>${i+1}. ${esc(p.name)}${p.school ? " · "+esc(p.school) : ""}${i===expectedIndex?" · NEXT":""}</option>`
     ).join("");
     const current = contestants.find(p => p.id === selectedId);
     $("currentContestant").textContent = current ? `NOW PLAYING: ${current.name}` : "No contestant selected. Select the first contestant to begin.";
@@ -69,8 +72,8 @@
     renderScores();
     const active = !!state.activeQuestion;
     const running = state.status === "running";
-    $("nextContestantBtn").disabled = !["running","paused"].includes(state.status) || !contestants.length || active;
-    $("setContestantBtn").disabled = !["running","paused"].includes(state.status) || active;
+    $("nextContestantBtn").disabled = !["running","paused"].includes(state.status) || !contestants.length || active || expectedIndex >= contestants.length;
+    $("setContestantBtn").disabled = !["running","paused"].includes(state.status) || active || expectedIndex >= contestants.length;
     $("pauseBtn").disabled = !running;
     $("resumeBtn").disabled = state.status !== "paused";
     $("nextSubjectBtn").disabled = state.status !== "running" || active;
