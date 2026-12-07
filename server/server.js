@@ -100,7 +100,12 @@ function normalizeCompetition(raw) {
     ...asObject(c.settings)
   };
 
-  c.contestants = asObject(c.contestants);
+  const rawContestants = asObject(c.contestants);
+  // The Firebase child key is authoritative. Repair stale/missing `id`
+  // properties in the normalized view so Operator and public clients agree.
+  c.contestants = Object.fromEntries(Object.entries(rawContestants).map(([key, person]) => [
+    key, { ...asObject(person), id: key }
+  ]));
   const savedContestantOrder = Array.isArray(c.contestantOrder) ? c.contestantOrder : [];
   c.contestantOrder = [...savedContestantOrder.filter(pid => c.contestants[pid]), ...Object.keys(c.contestants).filter(pid => !savedContestantOrder.includes(pid))];
   c.subjects = asObject(c.subjects);
