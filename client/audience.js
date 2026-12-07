@@ -35,6 +35,8 @@ function renderPlayers(s) {
   players.replaceChildren();
   const list = [...(s.rankings?.length ? s.rankings : (s.contestants || []))]
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+  // Keep every contestant visible in one row, with equal-width cards.
+  players.style.setProperty("--player-count", Math.max(1, list.length));
   $("contestant-count").textContent = `${list.length} PARTICIPANT${list.length === 1 ? "" : "S"}`;
   list.forEach((p, index) => {
     const card = make("article", "contestant-card" + (index === 0 && Number(p.score || 0) > 0 ? " leader" : ""));
