@@ -19,11 +19,14 @@ function renderQuestionBoard(s) {
   const grid = $("grid");
   grid.replaceChildren();
   const list = s.questions || [];
-  list.forEach(q => {
-    const tile = make("div", "question-tile" + (q.attempted ? " completed" : "") + (s.activeQuestion?.id === q.id ? " active" : ""), q.number);
+  const byNumber = new Map(list.map(q => [Number(q.number), q]));
+  const boardSize = Math.max(40, Number(s.settings?.columns || 10) * Number(s.settings?.rows || 4));
+  for (let number = 1; number <= boardSize; number++) {
+    const q = byNumber.get(number);
+    const tile = make("div", "question-tile" + (q?.attempted ? " completed" : "") + (s.activeQuestion?.id === q?.id && q ? " active" : "") + (!q ? " unavailable" : ""), number);
     grid.appendChild(tile);
-  });
-  grid.style.setProperty("--columns", Math.min(5, Math.max(3, Math.ceil(Math.sqrt(Math.max(list.length, 1))))));
+  }
+  grid.style.setProperty("--columns", 10);
   const current = s.activeQuestion?.number || s.lastResult?.questionNumber || (list.length ? "READY" : "--");
   $("qnumber").textContent = `${current} / ${list.length || "--"}`;
 }
@@ -97,6 +100,8 @@ function render(s) {
   const q = s.activeQuestion;
   if (q) lastQuestionSnapshot = q;
   const result = s.lastResult && (!q || String(s.lastResult.questionId) === String(q.id)) ? s.lastResult : null;
+  const overlay = $("question-overlay");
+  overlay.hidden = !(q || result || s.status === "paused" || s.status === "finished");
   if (q) {
     $("question-status").textContent = s.status === "paused" ? "COMPETITION PAUSED" : "LIVE QUESTION";
     $("question-player").textContent = q.contestantName || s.currentContestant?.name || "";
