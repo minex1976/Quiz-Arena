@@ -56,10 +56,15 @@
     $("schoolName").textContent = comp.school || state.school || "School competition";
     $("subjectName").textContent = state.subject?.name || "No active subject";
     statusLabel(state.status);
-    const contestantIds = Array.isArray(comp.contestantOrder) ? comp.contestantOrder : Object.keys(comp.contestants || {});
-    // Firebase record keys are authoritative IDs. Do not rely on an embedded p.id
-    // because legacy contestant records may contain a different/missing value.
-    const contestants = contestantIds.map(id => ({ ...comp.contestants[id], id })).filter(Boolean);
+    const contestantRecords = comp.contestants || {};
+    const savedOrder = Array.isArray(comp.contestantOrder) ? comp.contestantOrder : [];
+    // Use Firebase record keys as stable IDs, keep saved registration order,
+    // and append any records missing from an older/incomplete order array.
+    const contestantIds = [...new Set([
+      ...savedOrder.filter(id => Object.prototype.hasOwnProperty.call(contestantRecords, id)),
+      ...Object.keys(contestantRecords)
+    ])];
+    const contestants = contestantIds.map(recordId => ({ ...contestantRecords[recordId], id: recordId }));
     const selectedId = state.currentContestantId || "";
     $("contestantSelect").innerHTML = `<option value="">Choose the next contestant</option>` + contestants.map((p,i) =>
       `<option value="${esc(p.id)}" ${p.id === selectedId ? "selected" : ""}>${i+1}. ${esc(p.name)}${p.school ? " · "+esc(p.school) : ""}${p.id === selectedId ? " · CURRENT":""}</option>`
@@ -188,7 +193,7 @@
     socket.on("disconnect", () => setConnection(false, "Reconnecting"));
     socket.on("connect_error", () => setConnection(false, "Offline"));
     ["competition:state","competition:started","competition:paused","competition:resumed","competition:settings",
-     "question:opened","answer:result","subject:changed","turn:changed","contestant:added","competition:finished"]
+     "question:opened","answer:result","result:cleared","subject:changed","turn:changed","contestant:added","competition:finished"]
       .forEach(event => socket.on(event, syncAfterEvent));
   }
   async function boot() {
@@ -223,8 +228,26 @@
   $("setContestantBtn").onclick = async () => {
     const contestantId = $("contestantSelect").value;
     if (!contestantId) return toast("Choose a contestant.");
-    const changed = await act("select-contestant", {contestantId});
-    if (changed) toast("Contestant selected. The previous question result has been cleared from the audience board.");
+    if (busy) return toast("Please wait for the previous action to finish.");
+    busy = true;
+    try {
+      const data = await request(`/api/competitions/${encodeURIComponent(competitionId)}/select-contestant`, {
+        method: "POST", body: JSON.stringify({ contestantId })
+      });
+      if (!data?.contestant?.id || String(data.contestant.id) !== String(contestantId)) {
+        throw new Error("The server did not confirm the contestant you selected. Refresh and try again.");
+      }
+      await refresh();
+      if (String(state?.currentContestantId || "") !== String(contestantId)) {
+        throw new Error("The server accepted the request but the active contestant did not update. Refresh the page and try again.");
+      }
+      toast(`${data.contestant.name || "Contestant"} selected. The admin's choice is now active.`);
+    } catch (e) {
+      toast(e.message || "Could not select this contestant.");
+      try { await refresh(); } catch (_) {}
+    } finally {
+      busy = false;
+    }
   };
   $("closeQuestionBtn").onclick = async () => {
     if (!confirm("End this question as a timeout and reveal the correct answer?")) return;
