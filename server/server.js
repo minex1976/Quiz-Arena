@@ -63,6 +63,8 @@ const upload = multer({
 const ref = (path) => db.ref(path);
 const now = () => Date.now();
 const id = () => crypto.randomUUID();
+const timeoutHandles = new Map();
+const resultClearHandles = new Map();
 async function get(path) {
   const snap = await ref(path).get();
   return snap.exists() ? snap.val() : null;
@@ -144,6 +146,22 @@ function emitCompetition(competitionId, event, data) {
 async function loadCompetition(competitionId) {
   const raw = await get(`competitions/${competitionId}`);
   if (!raw) throw Object.assign(new Error("Competition not found."), { status: 404 });
+
+  // Result overlays are temporary. Enforce expiry on reads as well as with a
+  // timer so they still disappear correctly after a server restart.
+  if (raw.lastResult) {
+    const submittedAt = Number(raw.lastResult.submittedAt || 0);
+    const expiresAt = Number(raw.lastResultExpiresAt || (submittedAt ? submittedAt + 5000 : 0));
+    if (expiresAt && expiresAt <= now()) {
+      raw.lastResult = null;
+      raw.lastResultExpiresAt = null;
+      await patch(`competitions/${competitionId}`, { lastResult: null, lastResultExpiresAt: null });
+    } else if (expiresAt && !raw.lastResultExpiresAt) {
+      raw.lastResultExpiresAt = expiresAt;
+      await patch(`competitions/${competitionId}`, { lastResultExpiresAt: expiresAt });
+    }
+  }
+
   const normalized = normalizeCompetition(raw);
   // Persist the existing registration order once for legacy records that predate contestantOrder.
   if (JSON.stringify(raw.contestantOrder || []) !== JSON.stringify(normalized.contestantOrder)) {
@@ -525,48 +543,39 @@ app.post("/api/competitions/:id/resume", requireAdmin, async (req, res) => {
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
 async function selectContestantManually(competitionId, requestedId) {
-  const contestantId = String(requestedId || "").trim();
-  if (!contestantId) throw Object.assign(new Error("Choose a contestant first."), { status:400 });
+  const requested = String(requestedId || "").trim();
+  if (!requested) throw Object.assign(new Error("Choose a contestant first."), { status:400 });
 
-  let chosen = null, failure = null;
-  const result = await ref(`competitions/${competitionId}`).transaction(raw => {
-    chosen = null;
-    failure = null;
-    if (!raw) { failure = { status:404, message:"Competition not found." }; return; }
-    const contestants = asObject(raw.contestants);
-    if (!contestants[contestantId]) {
-      failure = { status:404, message:"The selected contestant is not registered in this competition." };
-      return;
-    }
-    if (!["running","paused"].includes(raw.status)) {
-      failure = { status:409, message:"Competition is not active." };
-      return;
-    }
-    if (raw.activeQuestionId) {
-      failure = { status:409, message:"Finish or reveal the current question before selecting another contestant." };
-      return;
-    }
-
-    // Admin choice is authoritative. Do not calculate or enforce registration order.
-    const contestant = contestants[contestantId];
-    const nextTurnIndex = Math.max(0, Number(raw.turnIndex) || 0) + 1;
-    chosen = { ...contestant, id:contestantId, turnIndex:nextTurnIndex };
-    return {
-      ...raw,
-      currentContestantId: contestantId,
-      turnIndex: nextTurnIndex,
-      lastTurnChangeAt: now(),
-      // Remove the previous result overlay as soon as the next contestant is assigned,
-      // so the audience can see and choose from the remaining question cards.
-      lastResult: null
-    };
-  }, undefined, false);
-
-  if (failure) throw Object.assign(new Error(failure.message), { status:failure.status });
-  if (!result.committed || !chosen) {
-    throw Object.assign(new Error("Contestant selection was not saved. Refresh and try again."), { status:409 });
+  const c = await loadCompetition(competitionId);
+  if (!c || !["running", "paused"].includes(c.status)) {
+    throw Object.assign(new Error("Competition is not active."), { status:409 });
   }
-  return chosen;
+  if (c.activeQuestionId) {
+    throw Object.assign(new Error("The current question is still open. Finish it before selecting another contestant."), { status:409 });
+  }
+
+  // Accept either the Firebase record key (preferred) or the legacy embedded
+  // contestant.id. Persist the Firebase key as currentContestantId because all
+  // score and attempt writes address contestants by that key.
+  const contestantRecords = asObject(c.contestants);
+  const contestantId = Object.prototype.hasOwnProperty.call(contestantRecords, requested)
+    ? requested
+    : Object.keys(contestantRecords).find(key => String(contestantRecords[key]?.id || "") === requested);
+  if (!contestantId || !contestantRecords[contestantId]) {
+    throw Object.assign(new Error("The selected contestant is not registered in this competition. Refresh the Operator Console and try again."), { status:404 });
+  }
+
+  const contestant = contestantRecords[contestantId];
+  const nextTurnIndex = Math.max(0, Number(c.turnIndex) || 0) + 1;
+  await patch(`competitions/${competitionId}`, {
+    currentContestantId: contestantId,
+    turnIndex: nextTurnIndex,
+    lastTurnChangeAt: now()
+    // Do not clear lastResult here. Its own five-second expiry is independent
+    // of when the admin chooses the next contestant.
+  });
+
+  return { ...contestant, id: contestantId, turnIndex: nextTurnIndex };
 }
 app.post("/api/competitions/:id/select-contestant", requireAdmin, async (req, res) => {
   try {
@@ -575,9 +584,9 @@ app.post("/api/competitions/:id/select-contestant", requireAdmin, async (req, re
       contestantId:selected.id,
       contestantName:selected.name,
       turnIndex:selected.turnIndex,
-      resultCleared:true
+      adminSelected:true
     });
-    res.json({ contestant:selected, turnIndex:selected.turnIndex, resultCleared:true });
+    res.json({ contestant:selected, turnIndex:selected.turnIndex, adminSelected:true });
   } catch (e) { res.status(e.status || 400).json({ error:e.message }); }
 });
 app.post("/api/competitions/:id/open-question", requireAdmin, async (req, res) => {
@@ -598,6 +607,28 @@ app.post("/api/competitions/:id/open-question", requireAdmin, async (req, res) =
     res.json({ question: publicQuestion });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
+function scheduleResultClear(competitionId, resultId, expiresAt) {
+  const previous = resultClearHandles.get(competitionId);
+  if (previous) clearTimeout(previous);
+  const delay = Math.max(0, Number(expiresAt) - now());
+  const handle = setTimeout(async () => {
+    try {
+      const current = await get(`competitions/${competitionId}/lastResult`);
+      // Never clear a newer result if a later attempt has already completed.
+      if (current && String(current.id) === String(resultId)) {
+        await patch(`competitions/${competitionId}`, { lastResult: null, lastResultExpiresAt: null });
+        emitCompetition(competitionId, "result:cleared", { resultId });
+      }
+    } catch (error) {
+      console.error("Could not clear expired question result:", error.message);
+    } finally {
+      if (resultClearHandles.get(competitionId) === handle) resultClearHandles.delete(competitionId);
+    }
+  }, delay);
+  if (typeof handle.unref === "function") handle.unref();
+  resultClearHandles.set(competitionId, handle);
+}
+
 async function submitAttempt(competitionId, answer, timedOut=false) {
   const c = await loadCompetition(competitionId);
   if (!c.activeQuestionId) throw Object.assign(new Error("There is no active question."), { status:409 });
@@ -622,9 +653,12 @@ async function submitAttempt(competitionId, answer, timedOut=false) {
   updates[`competitions/${competitionId}/activeQuestionId`] = null;
   updates[`competitions/${competitionId}/questionDeadline`] = null;
   updates[`competitions/${competitionId}/lastResult`] = attempt;
+  const resultExpiresAt = now() + 5000;
+  updates[`competitions/${competitionId}/lastResultExpiresAt`] = resultExpiresAt;
   await ref().update(updates);
   clearTimeout(timeoutHandles.get(competitionId));
-  emitCompetition(competitionId, "answer:result", { ...attempt, questionText:q.text, options:q.options, contestantScore:Number(contestant.score || 0)+points });
+  scheduleResultClear(competitionId, attemptId, resultExpiresAt);
+  emitCompetition(competitionId, "answer:result", { ...attempt, questionText:q.text, options:q.options, contestantScore:Number(contestant.score || 0)+points, resultExpiresAt });
   return attempt;
 }
 app.post("/api/competitions/:id/submit-answer", requireAdmin, async (req, res) => {
@@ -726,7 +760,6 @@ io.on("connection", socket => {
   });
 });
 
-const timeoutHandles = new Map();
 function clearTimeoutHandle(competitionId) {
   const handle=timeoutHandles.get(competitionId);
   if(handle) clearTimeout(handle);
