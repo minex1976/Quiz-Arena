@@ -4,7 +4,7 @@
   const S = {
     api: localStorage.getItem("qa_api") || "https://winzo.app.aletcloud.com",
     token: sessionStorage.getItem("qa_token") || "",
-    all: [], c: null, sid: null, draft: []
+    all: [], c: null, sid: null, draft: [], socket: null
   };
   const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const url = p => S.api.replace(/\/+$/, "") + p;
@@ -104,7 +104,8 @@
     $("saveSettings").onclick=async()=>{try{await api(`/api/competitions/${cid()}/settings`,{method:"PATCH",body:JSON.stringify({columns:+$("eCols").value,rows:+$("eRows").value,correctPoints:+$("eCor").value,incorrectPoints:+$("eInc").value,transitionSeconds:+$("eTrans").value})});await loadC(S.c.id);msg("Settings saved.","success")}catch(e){msg(e.message,"error")}};
   }
   function renderPeople(){
-    const a=Object.values(S.c?.contestants||{});
+    const ids=Array.isArray(S.c?.contestantOrder)?S.c.contestantOrder:Object.keys(S.c?.contestants||{});
+    const a=ids.map(id=>S.c?.contestants?.[id]).filter(Boolean);
     $("contestants").innerHTML=a.length?`<table><thead><tr><th>#</th><th>Name</th><th>School</th><th>Score</th><th></th></tr></thead><tbody>${a.map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p.name)}</td><td>${esc(p.school||"—")}</td><td>${p.score||0}</td><td>${S.c.status==="draft"?`<button class="remove" data-delperson="${esc(p.id)}">Remove</button>`:""}</td></tr>`).join("")}</tbody></table>`:'<div class="empty">No contestants registered.</div>';
     document.querySelectorAll("[data-delperson]").forEach(b=>b.onclick=async()=>{if(!confirm("Remove this contestant?"))return;try{await api(`/api/competitions/${cid()}/contestants/${encodeURIComponent(b.dataset.delperson)}`,{method:"DELETE"});await loadC(S.c.id)}catch(e){msg(e.message,"error")}});
     $("submitContestants").disabled=!a.length || S.c.status!=="draft";
@@ -149,9 +150,38 @@
     $("runHistory").innerHTML=runs.length?runs.map((run,i)=>`<div class="competition"><div><b>Previous run ${runs.length-i}</b><p>${run.finishedAt?new Date(run.finishedAt).toLocaleString():"Completion date unavailable"} · ${run.rankings?.length||0} contestants · ${run.attempts?Object.keys(run.attempts).length:0} recorded attempts</p></div><span class="badge">Archived</span></div>`).join(""):'<div class="empty">No previous runs archived.</div>';
     renderStageControls();
   }
-  $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").classList.add("hidden");S.api=$("api").value.trim().replace(/\/+$/,"");localStorage.setItem("qa_api",S.api);try{const d=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("username").value.trim(),password:$("password").value})});S.token=d.token;sessionStorage.setItem("qa_token",S.token);enter();await loadAll()}catch(x){$("loginError").textContent=x.message;$("loginError").classList.remove("hidden")}};
+  $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").classList.add("hidden");S.api=$("api").value.trim().replace(/\/+$/,"");localStorage.setItem("qa_api",S.api);try{const d=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("username").value.trim(),password:$("password").value})});S.token=d.token;sessionStorage.setItem("qa_token",S.token);enter();connectAdminSocket();await loadAll()}catch(x){$("loginError").textContent=x.message;$("loginError").classList.remove("hidden")}};
+  function progress(show, percent, label){
+    const box=$("importProgress"); if(!box)return;
+    box.classList.toggle("hidden",!show);
+    $("importProgressText").textContent=label||"Processing document…";
+    $("importProgressPercent").textContent=`${Math.round(percent||0)}%`;
+    $("importProgressBar").style.width=`${Math.max(0,Math.min(100,percent||0))}%`;
+  }
+  function connectAdminSocket(){
+    if(!window.io||!S.token)return;
+    if(S.socket)S.socket.disconnect();
+    S.socket=io(S.api,{transports:["websocket","polling"],reconnection:true});
+    S.socket.on("connect",()=>S.socket.emit("admin:join",S.token));
+    S.socket.on("docx:extraction",e=>{
+      if(e.stage==="started") progress(true,68,`Uploading ${e.fileName||"Word document"}…`);
+      if(e.stage==="parsing") progress(true,82,"Server is extracting questions and answer keys…");
+      if(e.stage==="completed") {progress(true,100,`Extraction completed: ${e.valid} valid of ${e.detected} questions.`);}
+      if(e.stage==="failed") {progress(true,100,`Extraction failed: ${e.error||"Unknown error"}`);}
+    });
+  }
+  function uploadDocx(path,file){
+    return new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest(); xhr.open("POST",url(path));
+      xhr.setRequestHeader("Authorization","Bearer "+S.token);
+      xhr.upload.onprogress=e=>{if(e.lengthComputable)progress(true,Math.min(65,Math.round(e.loaded/e.total*65)),"Uploading Word document…");};
+      xhr.onload=()=>{let d={};try{d=JSON.parse(xhr.responseText||"{}")}catch{};if(xhr.status>=200&&xhr.status<300)resolve(d);else reject(new Error(d.error||`Import failed (${xhr.status})`));};
+      xhr.onerror=()=>reject(new Error("Network error while uploading the Word document."));
+      const form=new FormData();form.append("document",file);xhr.send(form);
+    });
+  }
   $("api").value=S.api;
-  $("logout").onclick=()=>{S.token="";sessionStorage.removeItem("qa_token");$("app").classList.add("hidden");$("login").classList.remove("hidden")};
+  $("logout").onclick=()=>{S.token="";sessionStorage.removeItem("qa_token");if(S.socket)S.socket.disconnect();$("app").classList.add("hidden");$("login").classList.remove("hidden")};
   document.querySelector("nav").onclick=e=>{const b=e.target.closest("[data-view]");if(b)go(b.dataset.view)};
   document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   $("refresh").onclick=()=>loadAll().then(()=>msg("Workspace refreshed.","success")).catch(e=>msg(e.message,"error"));
@@ -163,7 +193,21 @@
   $("contestantForm").onsubmit=async e=>{e.preventDefault();if(!S.c)return msg("Select a competition first.","error");try{await api(`/api/competitions/${cid()}/contestants`,{method:"POST",body:JSON.stringify({name:$("pName").value.trim(),school:$("pSchool").value.trim()})});e.target.reset();await loadC(S.c.id);msg("Contestant added.","success")}catch(x){msg(x.message,"error")}};
   $("submitContestants").onclick=async()=>{if(!S.c)return msg("Select a competition first.","error");try{await api(`/api/competitions/${cid()}/setup/submit-contestants`,{method:"POST",body:"{}"});await loadC(S.c.id);go("subjects");msg("Contestants confirmed. Add subjects and publish their questions.","success")}catch(e){msg(e.message,"error")}};
   $("subjectForm").onsubmit=async e=>{e.preventDefault();if(!S.c)return msg("Select a competition first.","error");try{const d=await api(`/api/competitions/${cid()}/subjects`,{method:"POST",body:JSON.stringify({name:$("sName").value.trim(),timerSeconds:+$("sTimer").value})});e.target.reset();await loadC(S.c.id);S.sid=d.subject.id;renderSubjects();renderEditor();msg("Subject added. Import or enter its questions.","success")}catch(x){msg(x.message,"error")}};
-  $("preview").onclick=async()=>{const f=$("docx").files[0];if(!S.c||!S.sid)return msg("Select a competition and subject first.","error");if(!f)return msg("Choose a .docx file first.","error");const form=new FormData();form.append("document",f);try{const d=await api(`/api/competitions/${cid()}/subjects/${encodeURIComponent(S.sid)}/import-docx`,{method:"POST",body:form});S.draft=(d.questions||[]).map(q=>({...q,points:q.points||10,options:{A:q.options?.A||"",B:q.options?.B||"",C:q.options?.C||"",D:q.options?.D||""}}));$("importSummary").textContent=`Detected ${d.detected}; complete ${d.valid}; invalid ${d.invalid?.length||0}. Review all questions and answer keys.`;renderEditor();msg("Document parsed. Review before publishing.","success")}catch(x){msg(x.message,"error")}};
+  $("preview").onclick=async()=>{
+    const f=$("docx").files[0];
+    if(!S.c||!S.sid)return msg("Select a competition and subject first.","error");
+    if(!f)return msg("Choose a .docx file first.","error");
+    if(!/\.docx$/i.test(f.name))return msg("Only .docx Word documents are supported.","error");
+    $("preview").disabled=true;progress(true,0,"Preparing document upload…");
+    try{
+      const d=await uploadDocx(`/api/competitions/${cid()}/subjects/${encodeURIComponent(S.sid)}/import-docx`,f);
+      S.draft=(d.questions||[]).map(q=>({...q,points:q.points||10,options:{A:q.options?.A||"",B:q.options?.B||"",C:q.options?.C||"",D:q.options?.D||""}}));
+      $("importSummary").textContent=`Detected ${d.detected}; complete ${d.valid}; invalid ${d.invalid?.length||0}. Review all questions and answer keys.`;
+      progress(true,100,`Extraction completed: ${d.valid} valid of ${d.detected} questions.`);
+      renderEditor();msg("Document extracted. Review every question and answer key before publishing.","success");
+    }catch(x){progress(true,100,`Extraction failed: ${x.message}`);msg(x.message,"error");}
+    finally{$("preview").disabled=false;}
+  };
   $("manual").onclick=()=>{if(!S.sid)return msg("Select a subject first.","error");S.draft.push({text:"",options:{A:"",B:"",C:"",D:""},answer:"",points:10});renderEditor()};
   $("publish").onclick=async()=>{if(!S.c||!S.sid)return;try{const d=await api(`/api/competitions/${cid()}/subjects/${encodeURIComponent(S.sid)}/questions`,{method:"POST",body:JSON.stringify({questions:S.draft})});S.draft=[];$("docx").value="";$("importSummary").textContent=`Published ${d.imported} questions.`;const keep=S.sid;await loadC(S.c.id);S.sid=keep;renderSubjects();renderEditor();msg(`${d.imported} questions published.`,"success")}catch(x){msg(x.message,"error")}};
   $("completeSetup").onclick=async()=>{if(!S.c)return;try{await api(`/api/competitions/${cid()}/setup/complete`,{method:"POST",body:"{}"});await loadC(S.c.id);go("results");msg("Setup complete. Review the results tab and start when ready.","success")}catch(e){msg(e.message,"error")}};
@@ -193,5 +237,5 @@
   $("resumeCurrent").onclick=()=>lifecycle("resume").catch(e=>msg(e.message,"error"));
   $("finish").onclick=()=>lifecycle("finish").catch(e=>msg(e.message,"error"));
   $("export").onclick=()=>{if(!S.c)return;const a=Object.values(S.c.contestants||{}).sort((x,y)=>(y.score||0)-(x.score||0));const rows=[["Rank","Name","School","Score","Correct","Missed","Attempts"],...a.map((p,i)=>[i+1,p.name,p.school||"",p.score||0,p.correct||0,p.missed||0,p.attempts||0])];const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\n");const blob=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));const ael=document.createElement("a");ael.href=blob;ael.download="quizarena-results.csv";ael.click();URL.revokeObjectURL(blob)};
-  if(S.token){enter();loadAll().catch(()=>{S.token="";sessionStorage.removeItem("qa_token");$("app").classList.add("hidden");$("login").classList.remove("hidden")})}
+  if(S.token){enter();connectAdminSocket();loadAll().catch(()=>{S.token="";sessionStorage.removeItem("qa_token");if(S.socket)S.socket.disconnect();$("app").classList.add("hidden");$("login").classList.remove("hidden")})}
 })();
