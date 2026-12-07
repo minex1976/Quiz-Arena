@@ -180,7 +180,7 @@ if (window.io) {
   socket = io(API, { transports: ["websocket", "polling"], reconnection: true });
   socket.on("connect", () => { socket.emit("competition:join", { competitionId }); fetchState(); });
   socket.on("competition:state", render);
-  ["competition:started", "competition:paused", "competition:resumed", "competition:details", "question:opened", "subject:changed", "turn:changed", "contestant:added", "competition:finished"].forEach(ev => socket.on(ev, fetchState));
+  ["competition:started", "competition:paused", "competition:resumed", "competition:details", "question:opened", "result:cleared", "subject:changed", "turn:changed", "contestant:added", "competition:finished"].forEach(ev => socket.on(ev, fetchState));
   socket.on("answer:result", result => { if (lastQuestionSnapshot) lastQuestionSnapshot = { ...lastQuestionSnapshot, options: result.options || lastQuestionSnapshot.options }; fetchState(); });
   socket.on("connect_error", () => { if (!latestState) $("feedback").textContent = "Live connection unavailable. Reconnecting…"; });
 }
