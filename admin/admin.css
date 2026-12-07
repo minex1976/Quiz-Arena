@@ -3,3 +3,5 @@
 .competition{align-items:flex-start;flex-wrap:wrap}.competition-info{min-width:220px;flex:1}.competition-info small{display:block;margin-top:5px;font-size:10px;overflow-wrap:anywhere}.rowactions{flex-wrap:wrap;justify-content:flex-end}.setup-next{margin-top:16px;padding-top:14px;border-top:1px solid #2b3d54}.lifecycle .actions{justify-content:flex-end}@media(max-width:700px){.rowactions{justify-content:flex-start}.competition-info{flex-basis:100%}.rowactions .btn{padding:8px 10px;font-size:12px}}
 
 .history-title{margin:22px 0 10px;color:#e7c783;font-size:15px}
+
+.import-progress{margin:12px 0;padding:12px;border:1px solid #315b8e;border-radius:12px;background:#0d2039}.progress-head{display:flex;justify-content:space-between;gap:10px;color:#dbeaff;font-size:13px;margin-bottom:8px}.progress-track{height:9px;border-radius:20px;background:#263b58;overflow:hidden}.progress-track i{display:block;width:0;height:100%;border-radius:20px;background:linear-gradient(90deg,#1976e8,#ffc629);transition:width .2s ease}.import-progress.hidden{display:none}
