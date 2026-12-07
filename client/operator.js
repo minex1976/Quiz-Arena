@@ -56,8 +56,13 @@
     $("schoolName").textContent = comp.school || state.school || "School competition";
     $("subjectName").textContent = state.subject?.name || "No active subject";
     statusLabel(state.status);
+    // Firebase record keys are the canonical contestant IDs. Older records may
+    // contain a stale/missing contestant.id field, so never use that field for
+    // selection or turn-order calculations.
     const contestantIds = Array.isArray(comp.contestantOrder) ? comp.contestantOrder : Object.keys(comp.contestants || {});
-    const contestants = contestantIds.map(id => comp.contestants[id]).filter(Boolean);
+    const contestants = contestantIds
+      .filter(id => comp.contestants && comp.contestants[id])
+      .map(id => ({ ...comp.contestants[id], id }));
     const selectedId = state.currentContestantId || "";
     const currentIndex = contestants.findIndex(p => p.id === selectedId);
     const expectedIndex = currentIndex < 0 ? 0 : currentIndex + 1;
@@ -156,20 +161,31 @@
     render();
   }
   async function act(path, body = {}) {
-    if (busy) return;
+    if (busy) return false;
     busy = true;
+    if ($("nextContestantBtn")) $("nextContestantBtn").disabled = true;
+    if ($("setContestantBtn")) $("setContestantBtn").disabled = true;
     try {
-      await request(`/api/competitions/${encodeURIComponent(competitionId)}/${path}`, {
+      const result = await request(`/api/competitions/${encodeURIComponent(competitionId)}/${path}`, {
         method:"POST", body:JSON.stringify(body)
       });
       await refresh();
-    } catch (e) { toast(e.message); }
-    finally { busy = false; }
+      return result;
+    } catch (e) {
+      // A conflict can mean the server advanced elsewhere or the local view is
+      // stale. Refresh before showing the server's explanation.
+      try { await refresh(); } catch (_) {}
+      toast(e.message);
+      return false;
+    } finally {
+      busy = false;
+      if (comp && state) render();
+    }
   }
   async function openQuestion(questionId) {
     if (!state?.currentContestantId) return toast("Select the contestant first.");
-    await act("open-question", {questionId});
-    toast("Question opened on the audience display.");
+    const result = await act("open-question", {questionId});
+    if (result) toast("Question opened on the audience display.");
   }
   async function submitAnswer(answer) {
     if (!confirm(`Submit answer ${answer}? This will close the question and record the result.`)) return;
@@ -223,10 +239,13 @@
   $("setContestantBtn").onclick = async () => {
     const contestantId = $("contestantSelect").value;
     if (!contestantId) return toast("Choose a contestant.");
-    await act("select-contestant", {contestantId});
-    toast("Contestant turn selected.");
+    const result = await act("select-contestant", {contestantId});
+    if (result?.contestant) toast(`Now playing: ${result.contestant.name}`);
   };
-  $("nextContestantBtn").onclick = async () => { await act("next-contestant"); toast("Next contestant selected."); };
+  $("nextContestantBtn").onclick = async () => {
+    const result = await act("next-contestant");
+    if (result?.contestant) toast(`Now playing: ${result.contestant.name}`);
+  };
   $("closeQuestionBtn").onclick = async () => {
     if (!confirm("End this question as a timeout and reveal the correct answer?")) return;
     await act("close-question");
