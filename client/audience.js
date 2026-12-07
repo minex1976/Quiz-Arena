@@ -30,14 +30,27 @@ function renderQuestionBoard(s) {
   const current = s.activeQuestion?.number || s.lastResult?.questionNumber || (list.length ? "READY" : "--");
   $("qnumber").textContent = `${current} / ${list.length || "--"}`;
 }
+function configureContestantLayout(count) {
+  const players = $("players");
+  const section = players.closest(".contestants-section");
+  const width = Math.max(players.clientWidth, window.innerWidth || 0);
+  const mobile = window.matchMedia("(max-width: 760px)").matches;
+  const compact = count > (mobile ? 8 : 12);
+  const gap = mobile ? 5 : 10;
+  const minCardWidth = mobile ? (compact ? 68 : 88) : (compact ? 145 : 185);
+  const columns = Math.max(1, Math.min(count || 1, Math.floor((Math.max(1, players.clientWidth) + gap) / (minCardWidth + gap))));
+  players.style.setProperty("--contestant-columns", columns);
+  players.style.setProperty("--contestant-rows", Math.max(1, Math.ceil(count / columns)));
+  section?.classList.toggle("dense", compact);
+  section?.classList.toggle("mobile-layout", mobile);
+}
 function renderPlayers(s) {
   const players = $("players");
   players.replaceChildren();
   const list = [...(s.rankings?.length ? s.rankings : (s.contestants || []))]
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
-  // Keep every contestant visible in one row, with equal-width cards.
-  players.style.setProperty("--player-count", Math.max(1, list.length));
   $("contestant-count").textContent = `${list.length} PARTICIPANT${list.length === 1 ? "" : "S"}`;
+  configureContestantLayout(list.length);
   list.forEach((p, index) => {
     const card = make("article", "contestant-card" + (index === 0 && Number(p.score || 0) > 0 ? " leader" : ""));
     const avatar = make("div", "contestant-avatar", (p.name || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase());
@@ -171,4 +184,7 @@ if (window.io) {
   socket.on("connect_error", () => { if (!latestState) $("feedback").textContent = "Live connection unavailable. Reconnecting…"; });
 }
 refreshTimer = setInterval(fetchState, 15000);
+window.addEventListener("resize", () => {
+  if (latestState) configureContestantLayout((latestState.rankings?.length ? latestState.rankings : (latestState.contestants || [])).length);
+});
 window.addEventListener("beforeunload", () => { clearInterval(tick); clearInterval(refreshTimer); if (socket) socket.disconnect(); });
