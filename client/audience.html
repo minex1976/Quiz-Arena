@@ -22,21 +22,20 @@
     <div class="timer-panel"><span class="timer-icon">◷</span><strong id="timer">--:--</strong></div>
   </header>
 
-  <main class="main-layout">
-    <aside class="question-board panel">
+  <main class="arena-stage">
+    <section class="question-board panel" aria-label="Question board">
       <div class="gold-tab">QUESTION BOARD</div>
       <div id="grid" class="question-grid" aria-label="Question progress"></div>
       <div class="board-legend"><span><i class="legend-dot current"></i>Current</span><span><i class="legend-dot done"></i>Completed</span></div>
-    </aside>
-
-    <section class="question-area">
+    </section>
+    <section class="question-overlay" id="question-overlay" hidden aria-live="polite">
       <div class="question-card panel">
         <div class="question-kicker"><span class="live-dot"></span><span id="question-status">LIVE QUESTION</span><span class="question-player" id="question-player"></span></div>
         <h1 id="qtext">The competition will appear here.</h1>
         <div id="question-image" class="question-image" hidden></div>
+        <div id="options" class="answer-grid"></div>
+        <div id="feedback" class="result-banner">Welcome to QuizArena</div>
       </div>
-      <div id="options" class="answer-grid"></div>
-      <div id="feedback" class="result-banner">Welcome to QuizArena</div>
     </section>
   </main>
 
