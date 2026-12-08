@@ -8,6 +8,7 @@ const mammoth = require("mammoth");
 const { Server } = require("socket.io");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
 
 const app = express();
 const server = http.createServer(app);
@@ -71,6 +72,20 @@ async function get(path) {
 }
 async function put(path, value) { await ref(path).set(value); return value; }
 async function patch(path, value) { await ref(path).update(value); }
+async function requireStudent(req, res, next) {
+  try { const token=(req.headers.authorization||"").replace(/^Bearer\s+/i,""); const payload=jwt.verify(token,JWT_SECRET); if(payload.role!=="student") throw new Error("Invalid role"); req.student=payload; next(); } catch { res.status(401).json({error:"Student login required."}); }
+}
+async function requireContestant(req, res, next) {
+  try {
+    const token=(req.headers.authorization||"").replace(/^Bearer\s+/i,"");
+    const payload=jwt.verify(token,JWT_SECRET);
+    if(payload.role!=="contestant") throw new Error("Invalid role");
+    const c=await loadCompetition(payload.competitionId);
+    const contestant=c.contestants?.[payload.contestantId];
+    if(!contestant||Number(contestant.pinUpdatedAt||0)!==Number(payload.pinUpdatedAt||0)) throw new Error("Contestant access has been revoked. Sign in again with the current PIN.");
+    req.contestant=payload; next();
+  } catch { res.status(401).json({error:"Contestant PIN login required or PIN has been reset."}); }
+}
 async function requireAdmin(req, res, next) {
   try {
     const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
@@ -138,6 +153,7 @@ function safeCompetition(raw) {
   if (!raw) return null;
   const c = normalizeCompetition(raw);
   const { questions, history, ...publicData } = c;
+  publicData.contestants = Object.fromEntries(Object.entries(c.contestants||{}).map(([key,p])=>{const {pinHash,...safe}=p||{};return [key,safe];}));
   return publicData;
 }
 function emitCompetition(competitionId, event, data) {
@@ -197,6 +213,41 @@ app.post("/api/auth/login", async (req, res) => {
 });
 app.get("/api/health", (req, res) => res.json({ ok: true, service: "QuizArena", time: now() }));
 
+// Student accounts and persistent individual quiz attempts.
+app.post("/api/students/login", async (req,res) => {
+  try {
+    const username=String(req.body.username||"").trim().toLowerCase();
+    const password=String(req.body.password||"");
+    if(!username||!password) return res.status(400).json({error:"Username and password are required."});
+    const record=await get(`students/${encodeURIComponent(username)}`);
+    if(!record||record.disabled||!await bcrypt.compare(password,record.passwordHash||"")) return res.status(401).json({error:"Incorrect username or password."});
+    const token=jwt.sign({role:"student",studentId:username,name:record.name},JWT_SECRET,{expiresIn:"30d"});
+    res.json({token,student:{id:username,name:record.name}});
+  } catch(e){res.status(500).json({error:e.message});}
+});
+app.post("/api/students", requireAdmin, async(req,res)=>{
+  try{
+    const username=String(req.body.username||"").trim().toLowerCase(); const name=String(req.body.name||"").trim(); const password=String(req.body.password||"");
+    if(!/^[a-z0-9_-]{3,40}$/.test(username)||!name||password.length<8) return res.status(400).json({error:"Use a 3-40 character username, full name, and password of at least 8 characters."});
+    const path=`students/${encodeURIComponent(username)}`; if(await get(path)) return res.status(409).json({error:"That username already exists."});
+    await put(path,{id:username,name,passwordHash:await bcrypt.hash(password,12),createdAt:now(),disabled:false}); res.status(201).json({student:{id:username,name,createdAt:now(),disabled:false}});
+  }catch(e){res.status(500).json({error:e.message});}
+});
+app.get("/api/students", requireAdmin, async(req,res)=>{const all=asObject(await get("students"));res.json({students:Object.values(all).map(x=>({id:x.id,name:x.name,createdAt:x.createdAt,disabled:!!x.disabled}))});});
+app.patch("/api/students/:id", requireAdmin, async(req,res)=>{const key=decodeURIComponent(req.params.id);const old=await get(`students/${key}`);if(!old)return res.status(404).json({error:"Student not found."});const updates={};if(typeof req.body.disabled==="boolean")updates.disabled=req.body.disabled;if(req.body.name)updates.name=String(req.body.name).trim();if(req.body.password){if(String(req.body.password).length<8)return res.status(400).json({error:"Password must contain at least 8 characters."});updates.passwordHash=await bcrypt.hash(String(req.body.password),12);}await patch(`students/${key}`,updates);res.json({ok:true});});
+app.get("/api/student/quizzes", requireStudent, async(req,res)=>{const all=asObject(await get("competitions"));const quizzes=Object.values(all).filter(c=>c&&c.status!=="draft"&&c.competitionType==="individual").map(c=>({id:c.id,name:c.name,school:c.school,subjects:c.subjects||{},questions:Object.values(c.questions||{}).map(q=>({id:q.id,number:q.number,text:q.text,options:q.options,subjectId:q.subjectId}))}));res.json({quizzes});});
+app.get("/api/student/history", requireStudent, async(req,res)=>{const data=asObject(await get(`studentProgress/${req.student.studentId}`));const sessions=Object.values(asObject(data.sessions)).map(session=>({...session,answers:Object.values(asObject(session.answers)).sort((a,b)=>(a.submittedAt||0)-(b.submittedAt||0))})).sort((a,b)=>(b.startedAt||0)-(a.startedAt||0));res.json({history:sessions});});
+app.post("/api/student/attempt-sessions", requireStudent, async(req,res)=>{try{const competitionId=String(req.body.competitionId||"");const c=await loadCompetition(competitionId);if(c.competitionType!=="individual"||c.status==="draft")return res.status(403).json({error:"This individual quiz is not available."});const sessionId=id();const session={id:sessionId,competitionId,competitionName:c.name,startedAt:now(),status:"in_progress",totalQuestions:Object.keys(c.questions||{}).length,answers:{}};await put(`studentProgress/${req.student.studentId}/sessions/${sessionId}`,session);res.status(201).json({session});}catch(e){res.status(e.status||400).json({error:e.message});}});
+app.post("/api/student/attempt", requireStudent, async(req,res)=>{try{const competitionId=String(req.body.competitionId||"");const questionId=String(req.body.questionId||"");const sessionId=String(req.body.sessionId||"");const answer=String(req.body.answer||"").toUpperCase();if(!sessionId)return res.status(400).json({error:"Start a quiz attempt first."});if(!["A","B","C","D"].includes(answer))return res.status(400).json({error:"Choose A, B, C or D."});const c=await loadCompetition(competitionId);if(c.competitionType!=="individual"||c.status==="draft")return res.status(403).json({error:"This is not an available individual quiz."});const q=c.questions[questionId];if(!q)return res.status(404).json({error:"Question not found."});const base=`studentProgress/${req.student.studentId}/sessions/${sessionId}`;const session=await get(base);if(!session||session.competitionId!==competitionId)return res.status(404).json({error:"Quiz attempt not found."});if(session.status!=="in_progress")return res.status(409).json({error:"This quiz attempt is already completed."});if(asObject(session.answers)[questionId])return res.status(409).json({error:"You have already answered this question in this attempt."});const correct=answer===q.answer;const attempt={id:id(),questionId,questionNumber:q.number,subjectId:q.subjectId,answer,correct,correctAnswer:q.answer,submittedAt:now()};const answers={...asObject(session.answers),[questionId]:attempt};const completed=Object.keys(answers).length>=Number(session.totalQuestions||Object.keys(c.questions||{}).length);const updated={...session,answers,status:completed?"completed":"in_progress",completedAt:completed?now():null,correctCount:Object.values(answers).filter(x=>x.correct).length,answeredCount:Object.keys(answers).length};await put(base,updated);res.json({result:{correct,correctAnswer:q.answer,questionId,sessionId,completed,answeredCount:updated.answeredCount,totalQuestions:updated.totalQuestions}});}catch(e){res.status(e.status||400).json({error:e.message});}});
+app.get("/api/admin/student-progress", requireAdmin, async(req,res)=>{const all=asObject(await get("studentProgress"));const students=asObject(await get("students"));const result=Object.entries(all).map(([studentId,data])=>({studentId,name:students[studentId]?.name||studentId,sessions:Object.values(asObject(data.sessions)).map(x=>({...x,answers:Object.values(asObject(x.answers))})).sort((a,b)=>(b.startedAt||0)-(a.startedAt||0))}));res.json({students:result});});
+
+// Contestant-driven competition: personal PIN access and turn-gated question answering.
+app.post("/api/contestants/login", async(req,res)=>{try{const competitionId=String(req.body.competitionId||"");const pin=String(req.body.pin||"").trim();if(!/^\d{6}$/.test(pin))return res.status(400).json({error:"Enter your six-digit contestant PIN."});const c=await loadCompetition(competitionId);if(c.competitionType!=="contestant_driven")return res.status(400).json({error:"This competition does not use contestant PIN login."});let found=null;for(const [contestantId,p] of Object.entries(c.contestants||{})){if(p.pinHash&&await bcrypt.compare(pin,p.pinHash)){found={id:contestantId,name:p.name};break;}}if(!found)return res.status(401).json({error:"Invalid contestant PIN."});const token=jwt.sign({role:"contestant",competitionId,contestantId:found.id,name:found.name,pinUpdatedAt:Number(c.contestants[found.id].pinUpdatedAt||0)},JWT_SECRET,{expiresIn:"24h"});res.json({token,contestant:found,competition:{id:c.id,name:c.name}});}catch(e){res.status(e.status||400).json({error:e.message});}});
+app.post("/api/competitions/:id/contestants/:contestantId/reset-pin",requireAdmin,async(req,res)=>{try{const c=await loadCompetition(req.params.id);if(c.competitionType!=="contestant_driven")return res.status(400).json({error:"PINs are only used in contestant-driven competitions."});const p=c.contestants[req.params.contestantId];if(!p)return res.status(404).json({error:"Contestant not found."});const pin=String(crypto.randomInt(100000,1000000));await patch(`competitions/${req.params.id}/contestants/${req.params.contestantId}`,{pinHash:await bcrypt.hash(pin,12),pinUpdatedAt:now()});res.json({pin,contestant:{id:req.params.contestantId,name:p.name}});}catch(e){res.status(e.status||400).json({error:e.message});}});
+app.get("/api/contestant/state",requireContestant,async(req,res)=>{try{const c=await loadCompetition(req.contestant.competitionId);if(c.competitionType!=="contestant_driven")return res.status(403).json({error:"Wrong competition mode."});const contestant=c.contestants[req.contestant.contestantId];if(!contestant)return res.status(404).json({error:"Contestant is no longer registered."});const myTurn=c.currentContestantId===req.contestant.contestantId;const questions=Object.values(c.questions||{}).filter(q=>q.subjectId===c.currentSubjectId&&!q.attempted).map(q=>({id:q.id,number:q.number,text:q.text}));const active=c.activeQuestionId?c.questions[c.activeQuestionId]:null;res.json({competition:{id:c.id,name:c.name,status:c.status,currentSubject:c.subjects[c.currentSubjectId]||null},contestant:{id:req.contestant.contestantId,name:contestant.name,score:contestant.score||0},myTurn,questions:myTurn?questions:[],activeQuestion:myTurn&&active?{id:active.id,number:active.number,text:active.text,options:active.options,deadline:c.questionDeadline}:null,activeQuestionOwner:c.currentContestantId||null});}catch(e){res.status(e.status||400).json({error:e.message});}});
+app.post("/api/contestant/select-question",requireContestant,async(req,res)=>{try{const competitionId=req.contestant.competitionId;const c=await loadCompetition(competitionId);if(c.competitionType!=="contestant_driven"||c.status!=="running")return res.status(409).json({error:"Competition is not running."});if(c.currentContestantId!==req.contestant.contestantId)return res.status(403).json({error:"It is not your turn."});if(c.activeQuestionId)return res.status(409).json({error:"A question is already open."});const q=c.questions[String(req.body.questionId||"")];if(!q||q.subjectId!==c.currentSubjectId||q.attempted)return res.status(404).json({error:"That question is not available."});const deadline=now()+Number(c.subjects[c.currentSubjectId].timerSeconds)*1000;await patch(`competitions/${competitionId}`,{activeQuestionId:q.id,questionDeadline:deadline,activeQuestionOpenedAt:now()});scheduleTimeout(competitionId,deadline);const question={id:q.id,number:q.number,text:q.text,options:q.options,imageUrl:q.imageUrl,deadline,timerSeconds:c.subjects[c.currentSubjectId].timerSeconds,contestantId:req.contestant.contestantId,contestantName:req.contestant.name};emitCompetition(competitionId,"question:opened",question);res.json({question});}catch(e){res.status(e.status||400).json({error:e.message});}});
+app.post("/api/contestant/submit-answer",requireContestant,async(req,res)=>{try{const answer=String(req.body.answer||"").toUpperCase();if(!["A","B","C","D"].includes(answer))return res.status(400).json({error:"Choose A, B, C or D."});const c=await loadCompetition(req.contestant.competitionId);if(c.currentContestantId!==req.contestant.contestantId||!c.activeQuestionId)return res.status(403).json({error:"You do not own the active question."});const result=await submitAttempt(req.contestant.competitionId,answer,false);res.json({result});}catch(e){res.status(e.status||400).json({error:e.message});}});
+
 // Competition management
 app.post("/api/competitions", requireAdmin, async (req, res) => {
   try {
@@ -205,7 +256,7 @@ app.post("/api/competitions", requireAdmin, async (req, res) => {
     if (!name) return res.status(400).json({ error: "Competition name is required." });
     const competitionId = id();
     const c = {
-      id: competitionId, name, school, status: "draft", setupStage: "contestants", createdAt: now(),
+      id: competitionId, name, school, competitionType: ["admin_controlled","contestant_driven","individual"].includes(req.body.competitionType) ? req.body.competitionType : "admin_controlled", status: "draft", setupStage: "contestants", createdAt: now(),
       settings: {
         columns: Math.max(1, Math.min(20, Number(req.body.columns || 10))),
         rows: Math.max(1, Math.min(20, Number(req.body.rows || 4))),
@@ -279,18 +330,20 @@ app.post("/api/competitions/:id/contestants", requireAdmin, async (req, res) => 
     const name = String(req.body.name || "").trim();
     if (!name) return res.status(400).json({ error: "Contestant name is required." });
     const contestantId = id();
-    const contestant = { id: contestantId, name, school: String(req.body.school || ""), score: 0, correct: 0, missed: 0, attempts: 0, joinedAt: now() };
+    const pin = c.competitionType === "contestant_driven" ? String(crypto.randomInt(100000,1000000)) : null;
+    const contestant = { id: contestantId, name, school: String(req.body.school || ""), score: 0, correct: 0, missed: 0, attempts: 0, joinedAt: now(), ...(pin ? { pinHash: await bcrypt.hash(pin,12), pinUpdatedAt: now() } : {}) };
     await put(`competitions/${req.params.id}/contestants/${contestantId}`, contestant);
     await ref(`competitions/${req.params.id}/contestantOrder`).transaction(order => [...(Array.isArray(order) ? order : Object.keys(c.contestants || {})).filter(pid => pid !== contestantId), contestantId]);
     await patch(`competitions/${req.params.id}`, { setupStage: "contestants" });
     emitCompetition(req.params.id, "contestant:added", contestant);
-    res.status(201).json({ contestant });
+    const { pinHash, ...safeContestant } = contestant;
+    res.status(201).json({ contestant: { ...safeContestant, pin: pin || undefined } });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
 app.post("/api/competitions/:id/setup/submit-contestants", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id); assertEditable(c);
-    if (!Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant before continuing." });
+    if (c.competitionType !== "individual" && !Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant before continuing." });
     await patch(`competitions/${req.params.id}`, { setupStage: "subjects", contestantsSubmittedAt: now() });
     res.json({ ok: true, setupStage: "subjects" });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
@@ -370,7 +423,7 @@ app.post("/api/competitions/:id/subjects/:subjectId/questions", requireAdmin, as
 app.post("/api/competitions/:id/setup/complete", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id); assertEditable(c);
-    if (!Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant." });
+    if (c.competitionType !== "individual" && !Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant." });
     if (!(c.subjectOrder || []).length) return res.status(400).json({ error: "Add at least one subject." });
     for (const sid of c.subjectOrder) {
       const subject = c.subjects[sid];
@@ -474,7 +527,7 @@ app.post("/api/competitions/:id/start", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id);
     if (c.status !== "draft") return res.status(409).json({ error: "Only a draft competition can be started here. Use Restart for a finished competition." });
-    if (!Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant." });
+    if (c.competitionType !== "individual" && !Object.keys(c.contestants || {}).length) return res.status(400).json({ error: "Register at least one contestant." });
     if (!(c.subjectOrder || []).length) return res.status(400).json({ error: "Add at least one subject." });
     for (const sid of c.subjectOrder) {
       const s = c.subjects[sid];
@@ -492,7 +545,7 @@ app.post("/api/competitions/:id/restart", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id);
     if (c.status !== "finished") return res.status(409).json({ error: "Only a finished competition can be restarted as a new run." });
-    if (!(c.subjectOrder || []).length || !Object.keys(c.contestants || {}).length) return res.status(409).json({ error: "Competition setup is incomplete." });
+    if (!(c.subjectOrder || []).length || (c.competitionType !== "individual" && !Object.keys(c.contestants || {}).length)) return res.status(409).json({ error: "Competition setup is incomplete." });
     const firstSubjectId = c.subjectOrder[0];
     const runId = id();
     const snapshot = {
@@ -592,6 +645,7 @@ app.post("/api/competitions/:id/select-contestant", requireAdmin, async (req, re
 app.post("/api/competitions/:id/open-question", requireAdmin, async (req, res) => {
   try {
     const c = await loadCompetition(req.params.id);
+    if (c.competitionType === "contestant_driven") return res.status(403).json({ error: "Contestants must select questions from their own devices in this mode." });
     if (c.status !== "running") return res.status(409).json({ error: "Competition must be running." });
     if (c.activeQuestionId) return res.status(409).json({ error: "Another question is already open." });
     if (!c.currentContestantId) return res.status(409).json({ error: "Select the contestant whose turn it is." });
@@ -663,6 +717,8 @@ async function submitAttempt(competitionId, answer, timedOut=false) {
 }
 app.post("/api/competitions/:id/submit-answer", requireAdmin, async (req, res) => {
   try {
+    const current = await loadCompetition(req.params.id);
+    if (current.competitionType === "contestant_driven") return res.status(403).json({ error: "Contestants must submit answers from their own devices in this mode." });
     const answer = String(req.body.answer || "").toUpperCase();
     if (!["A","B","C","D"].includes(answer)) return res.status(400).json({ error: "Answer must be A, B, C or D." });
     const result = await submitAttempt(req.params.id, answer, false);
@@ -723,16 +779,16 @@ function rankings(c) {
 function publicState(c) {
   const subject = c.subjects?.[c.currentSubjectId] || null;
   const contestantIds = Array.isArray(c.contestantOrder) ? c.contestantOrder : Object.keys(c.contestants || {});
-  const contestants = contestantIds.map(pid => c.contestants[pid]).filter(Boolean);
+  const contestants = contestantIds.map(pid => {const p=c.contestants[pid];if(!p)return null;const {pinHash,...safe}=p;return safe;}).filter(Boolean);
   const questions = subject ? (subject.questionIds || []).map(qid => {
     const q=c.questions[qid]; return q ? {id:q.id,number:q.number,attempted:!!q.attempted}:null;
   }).filter(Boolean) : [];
   const active = c.activeQuestionId ? c.questions[c.activeQuestionId] : null;
   return {
-    id:c.id,name:c.name,school:c.school,status:c.status,settings:c.settings,pausedRemainingMs:c.pausedRemainingMs || null,
+    id:c.id,name:c.name,school:c.school,status:c.status,competitionType:c.competitionType||"admin_controlled",settings:c.settings,pausedRemainingMs:c.pausedRemainingMs || null,
     subject:subject ? {id:subject.id,name:subject.name,timerSeconds:subject.timerSeconds}:null,
     contestants, currentContestantId:c.currentContestantId,
-    currentContestant: c.contestants?.[c.currentContestantId] || null,
+    currentContestant: (()=>{const p=c.contestants?.[c.currentContestantId];if(!p)return null;const {pinHash,...safe}=p;return safe;})(),
     questions, activeQuestion:active ? {id:active.id,number:active.number,text:active.text,options:active.options,imageUrl:active.imageUrl,deadline:c.questionDeadline}:null,
     lastResult:c.lastResult || null, rankings:rankings(c)
   };
