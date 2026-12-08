@@ -28,7 +28,7 @@ Do not upload `.env`, service-account JSON, or credentials to GitHub. No Firebas
 2. Add contestants and press **Submit contestants & continue**.
 3. Add subjects, import or enter questions, review them, and publish the questions.
 4. Press **Complete setup & continue** after every subject has published questions.
-5. The Results tab opens. **Start competition** opens the Operator Panel and Audience Display with the exact competition ID and API URL already supplied.
+5. The Results tab opens. **Start competition** opens the appropriate screens for the selected mode. Admin-controlled and contestant-driven competitions open the authenticated Operator Console plus Audience Display. Individual quizzes open the student portal through the Audience Display route; no Operator Console is required.
 
 The setup stage is saved in Firebase and is restored when the Admin page is refreshed.
 
@@ -40,7 +40,7 @@ Restart is available for finished competitions. Before a new run begins, the pre
 
 ## Audience display layout
 
-The Audience Display uses a fixed 40-card question board (10 columns × 4 rows on desktop/projectors). The board remains in place while the selected question and its answer choices appear in a centered floating panel above it. Contestants remain in a separate horizontal strip below the board. Smaller screens automatically switch to an 8 × 5 board and a compact contestant strip; the page itself is locked to the available viewport to avoid vertical page scrolling. The Audience Display is read-only; the Operator Panel selects the question and the audience screen updates live.
+The Audience Display preserves the desktop/projector presentation and uses a dedicated portrait layout on phones. The question board and contestant standings adapt to the available width. For an individual competition, the Audience Display automatically routes to the Student Portal, where students can sign in or create an account and take the assigned quiz. The Student Portal is linked to the competition ID and backend API.
 
 ## Contestant turn order
 
@@ -53,3 +53,38 @@ The parser accepts numbered questions such as `1.`, `1)`, `Question 1:`, and sta
 ## Verification
 
 JavaScript syntax checks passed for the Admin, Operator, Audience, and server files. Local HTML asset paths were checked. The DOCX parser was tested with the listed alternative and answer-key layouts. A live Firebase/AletCloud end-to-end test was not possible from this environment, so deploy the backend and frontend together and verify with a test competition before a live event.
+
+
+## Competition modes and student accounts
+
+The platform supports admin-controlled competitions, contestant-driven competitions with six-digit PIN access, and independent student quizzes with separate attempt sessions. Individual students may return to unfinished attempts or start additional attempts; earlier attempts are retained. See the detailed access and deployment notes below.
+
+## Competition modes and student/contestant access
+
+The project supports three competition types:
+
+- `admin_controlled`: the existing Operator Panel workflow remains in place. The administrator selects the contestant, opens the question, and submits the answer.
+- `contestant_driven`: register contestants in the Admin app. Each contestant receives a six-digit PIN once when their record is created. PINs are stored as bcrypt hashes. If a PIN is lost, use **Reset PIN** in the contestant list to issue a new one. The administrator still selects whose turn it is in the Operator Panel. The selected contestant signs in on `client/contestant.html`, chooses an available question card, and submits A-D from their own device. Other contestants see a waiting state and cannot select a question.
+- `individual`: create student accounts in **Student accounts & progress**. Students sign in at `client/student.html` with their username and password, start a quiz attempt, and answer question cards in any order. Each new attempt gets a separate session; previous and unfinished attempts remain saved. The Admin app displays each student's attempt history and answer-level results. Contestant registration can be skipped for this mode.
+
+### Student and contestant pages
+
+- Student login: `client/student.html`
+- Contestant PIN login: `client/contestant.html?id=COMPETITION_ID&api=YOUR_API_URL`
+
+The Admin Results view includes an **Open Contestant Login** link for contestant-driven competitions. Share the contestant page link and the individual PIN with each contestant. Keep the PIN private.
+
+### Important deployment note
+
+Deploy the updated `server/server.js` to the existing AletCloud service and publish the updated `admin/` and `client/` folders to the existing GitHub Pages project. No new database, Firebase project, service account, or environment variables are required. The existing `bcryptjs` dependency is used for password and PIN hashing. Existing admin-controlled competition records default to that mode and are not migrated or reset.
+
+
+## Individual student access
+
+When an administrator creates an **Individual student quiz**, contestant registration is skipped. After setup is completed and the competition is started, the Audience Display link automatically opens the Student Portal. Students can sign up with a unique Student ID, full name, and password, or log in with an existing account. Passwords are stored as bcrypt hashes. Students can resume unfinished attempts and start new attempts; earlier attempts remain in their history. Administrators can disable accounts and review student progress from **Student accounts & progress**.
+
+Student self-registration is open to anyone who can access the portal. Administrators can disable accounts from the Student accounts & progress tab. If registration needs to be restricted to enrolled students only, add a school-issued registration code before public deployment.
+
+## Operator Console access
+
+When the Admin Dashboard starts an admin-controlled or contestant-driven competition, it requests a short-lived, competition-scoped Operator token and passes it to the Operator Console through the URL fragment. The fragment is removed from the address bar immediately after the console receives it. Directly opening the Operator Console without an Admin-issued token still displays its administrator sign-in form. Individual quizzes do not launch the Operator Console.
