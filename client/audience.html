@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#061638">
+  <title>QuizArena | Audience Display</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="stage-glow" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand-lockup">
+      <div class="brand-mark" aria-hidden="true"><span>🏆</span></div>
+      <div class="brand-copy"><div class="brand-name">Quiz<span>Arena</span></div><div class="brand-subtitle" id="school">SCHOOL ACADEMIC COMPETITION</div></div>
+    </div>
+    <div class="subject-panel"><span class="eyebrow">CURRENT SUBJECT</span><strong id="subject">Waiting for competition</strong></div>
+    <div class="question-counter"><span class="eyebrow">QUESTION</span><strong id="qnumber">-- / --</strong></div>
+    <div class="timer-panel"><span class="timer-icon">◷</span><strong id="timer">--:--</strong></div>
+  </header>
+
+  <main class="arena-stage">
+    <section class="question-board panel" aria-label="Question board">
+      <div class="gold-tab">QUESTION BOARD</div>
+      <div id="grid" class="question-grid" aria-label="Question progress"></div>
+      <div class="board-legend"><span><i class="legend-dot current"></i>Current</span><span><i class="legend-dot done"></i>Completed</span></div>
+    </section>
+    <section class="question-overlay" id="question-overlay" hidden aria-live="polite">
+      <div class="question-card panel">
+        <div class="question-kicker"><span class="live-dot"></span><span id="question-status">LIVE QUESTION</span><span class="question-player" id="question-player"></span></div>
+        <h1 id="qtext">The competition will appear here.</h1>
+        <div id="question-image" class="question-image" hidden></div>
+        <div id="options" class="answer-grid"></div>
+        <div id="feedback" class="result-banner">Welcome to QuizArena</div>
+      </div>
+    </section>
+  </main>
+
+  <section class="contestants-section panel">
+    <div class="contestants-heading"><div class="gold-tab">CONTESTANTS</div><span class="eyebrow" id="contestant-count">0 PARTICIPANTS</span></div>
+    <div id="players" class="contestant-grid"></div>
+  </section>
+
+  <footer class="screen-footer"><span id="event">QuizArena</span><span class="connection-state"><i></i> AUDIENCE DISPLAY</span></footer>
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+  <script src="audience.js"></script>
+</body>
+</html>

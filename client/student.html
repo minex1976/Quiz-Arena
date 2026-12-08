@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101a2b">
+  <title>QuizArena | Student Portal</title>
+  <link rel="stylesheet" href="student.css">
+</head>
+<body>
+<main class="wrap">
+  <header><b>🏆 QuizArena</b><span>Individual Student Quiz</span></header>
+  <section id="login" class="panel auth-panel">
+    <div class="auth-heading"><span class="eyebrow">STUDENT ACCESS</span><h1 id="authTitle">Welcome back</h1><p id="authDescription">Sign in or create your student account to enter the quiz.</p></div>
+    <div class="auth-tabs"><button type="button" id="showLogin" class="auth-tab active">Log in</button><button type="button" id="showRegister" class="auth-tab">Sign up</button></div>
+    <form id="loginForm">
+      <input id="username" placeholder="Student ID / Username" autocomplete="username" required>
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button class="primary-action">Log in</button>
+    </form>
+    <form id="registerForm" class="hidden">
+      <input id="regName" placeholder="Full name" autocomplete="name" required>
+      <input id="regUsername" placeholder="Create Student ID (3-40 characters)" autocomplete="username" minlength="3" maxlength="40" pattern="[A-Za-z0-9_-]{3,40}" required>
+      <input id="regPassword" type="password" placeholder="Create password (at least 8 characters)" autocomplete="new-password" minlength="8" required>
+      <input id="regConfirm" type="password" placeholder="Confirm password" autocomplete="new-password" minlength="8" required>
+      <button class="primary-action">Create student account</button>
+    </form>
+    <p id="loginError" class="error" role="alert"></p>
+    <p class="auth-note">Your progress and previous attempts are saved to your student account.</p>
+  </section>
+
+  <section id="workspace" class="hidden">
+    <div class="panel">
+      <div class="row"><div><span class="eyebrow">STUDENT DASHBOARD</span><h2 id="studentName">Student</h2><p id="competitionLabel">Choose an individual quiz.</p></div><button id="logout" class="secondary">Sign out</button></div>
+      <div id="quizzes" class="quizlist"></div>
+    </div>
+    <div class="panel hidden" id="quizPanel">
+      <div class="row"><h2 id="quizTitle">Quiz</h2><button id="back" class="secondary">Back</button></div>
+      <p id="attemptStatus" class="muted"></p><div id="cards" class="cards"></div><div id="question" class="question hidden"></div>
+    </div>
+    <div class="panel"><h2>My previous attempts</h2><div id="history"></div></div>
+  </section>
+</main>
+<script src="student.js"></script>
+</body>
+</html>
