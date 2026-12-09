@@ -8,3 +8,20 @@
 .primary-action{width:100%;margin-top:8px;background:linear-gradient(135deg,#f4d879,#c99d2f);color:#14233a}
 .auth-note{text-align:center;font-size:12px;margin:16px 0 0}.error{min-height:20px}.quiz{color:#fff;text-align:left;cursor:pointer}.quiz p{margin-bottom:0}.muted{color:#aebed4}
 @media(max-width:600px){.auth-panel{margin:2vh auto}.row{align-items:flex-start}.row h2{font-size:20px}.row>button{padding:10px}.quizlist{grid-template-columns:1fr}.cards{grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+
+/* Individual student dashboard: ordered board and compact history */
+.cards{grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
+.card{position:relative;display:flex;align-items:center;justify-content:center;min-height:58px;font-size:18px;transition:transform .16s ease,background .16s ease,box-shadow .16s ease}
+.card:not(:disabled):active{transform:scale(.94)}
+.card.done{background:linear-gradient(145deg,#167b60,#105743);border:1px solid #54d5a8;color:#fff;opacity:1;box-shadow:inset 0 0 0 1px #ffffff18}
+.answered-mark{position:absolute;right:5px;top:2px;font-size:11px;color:#a9ffe0}
+.history-dropdown{border:1px solid #304765;border-radius:12px;background:#102039;overflow:hidden}
+.history-dropdown summary{cursor:pointer;list-style:none;padding:14px 16px;font-weight:800;color:#e8c75f}
+.history-dropdown summary::-webkit-details-marker{display:none}
+.history-dropdown summary:after{content:'▾';float:right;transition:transform .2s}
+.history-dropdown[open] summary:after{transform:rotate(180deg)}
+.history-list{padding:0 14px 10px;max-height:280px;overflow:auto}
+.attempt-history{padding:10px 0}
+@media(max-width:700px){.cards{grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}.card{min-height:50px;font-size:16px}.history-list{max-height:220px}}
+@media(min-width:701px) and (max-width:1050px){.cards{grid-template-columns:repeat(7,minmax(0,1fr))}}
