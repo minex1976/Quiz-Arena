@@ -70,11 +70,15 @@
     localStorage.setItem("qa_active_competition_id",id);
     const prompts={pause:`Pause “${c.name}”? Current progress and timer time will be preserved.`,resume:`Resume “${c.name}”?`,finish:`Finish “${c.name}”? This will end the competition and preserve its records. Any currently open question will be recorded as a timeout.`,restart:`Start a new run of “${c.name}”? The current scores and attempts will first be archived in its history.`,delete:`Permanently delete “${c.name}” and all its stored records? This cannot be undone.`};
     if(!confirm(prompts[action]))return;
-    let opTab=null, audTab=null;
+    let opTab=null, audTab=null, studentTab=null;
+    const individual = c.competitionType === "individual";
     if(action==="restart"){
-      const opUrl=new URL(`../client/operator.html?id=${encodeURIComponent(id)}&api=${encodeURIComponent(S.api)}`,location.href).href;
-      const audUrl=new URL(`../client/audience.html?id=${encodeURIComponent(id)}&api=${encodeURIComponent(S.api)}`,location.href).href;
-      opTab=window.open("about:blank","quizarena_operator"); audTab=window.open("about:blank","quizarena_audience");
+      if(individual) {
+        studentTab=window.open("about:blank","quizarena_student_portal");
+      } else {
+        opTab=window.open("about:blank","quizarena_operator");
+        audTab=window.open("about:blank","quizarena_audience");
+      }
     }
     try{
       if(action==="delete"){
@@ -84,12 +88,22 @@
         await api(`/api/competitions/${encodeURIComponent(id)}/${action}`,{method:"POST",body:"{}"});
       }
       if(action==="restart"){
-        const opUrl=new URL(`../client/operator.html?id=${encodeURIComponent(id)}&api=${encodeURIComponent(S.api)}`,location.href).href;
-        const audUrl=new URL(`../client/audience.html?id=${encodeURIComponent(id)}&api=${encodeURIComponent(S.api)}`,location.href).href;
-        if(opTab)opTab.location.href=opUrl; if(audTab)audTab.location.href=audUrl;
+        if(individual) {
+          const portal=new URL(`../client/student.html?id=${encodeURIComponent(id)}&api=${encodeURIComponent(S.api)}`,location.href);
+          if(studentTab) studentTab.location.href=portal.href;
+        } else {
+          const opUrl=new URL(`../client/operator.html?id=${encodeURIComponent(id)}&api=${encodeURIComponent(S.api)}`,location.href);
+          const audUrl=new URL(`../client/audience.html?id=${encodeURIComponent(id)}&api=${encodeURIComponent(S.api)}`,location.href).href;
+          // A restarted run needs a fresh scoped token. The previous run's token
+          // may have expired or belong to a different browser tab.
+          const access=await api(`/api/competitions/${encodeURIComponent(id)}/operator-token`,{method:"POST",body:"{}"});
+          opUrl.hash=`operatorToken=${encodeURIComponent(access.token)}`;
+          if(opTab) opTab.location.href=opUrl.href;
+          if(audTab) audTab.location.href=audUrl;
+        }
       }
       await loadAll(); msg(action==="restart"?"A new run has started. Previous scores were archived.":`Competition ${action} completed.`,"success");
-    }catch(e){if(opTab)opTab.close();if(audTab)audTab.close();msg(e.message,"error")}
+    }catch(e){if(opTab)opTab.close();if(audTab)audTab.close();if(studentTab)studentTab.close();msg(e.message,"error")}
   }
   async function loadC(id){
     const d=await api("/api/competitions/"+encodeURIComponent(id)); S.c=d.competition; S.sid=null; S.draft=[];
