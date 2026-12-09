@@ -59,7 +59,7 @@
     $("subjectName").textContent = state.subject?.name || "No active subject";
     statusLabel(state.status);
     const contestantDriven = state.competitionType === "contestant_driven";
-    $(".board-panel").classList.toggle("hidden", contestantDriven);
+    document.querySelector(".board-panel")?.classList.toggle("hidden", contestantDriven);
     if (contestantDriven) $("questionText").textContent = state.activeQuestion ? "The selected contestant is answering from their own device. Use Time out / Reveal answer only if the timer expires." : "Select the contestant whose turn it is. They will choose a question card and answer on their own device.";
     const contestantRecords = comp.contestants || {};
     const savedOrder = Array.isArray(comp.contestantOrder) ? comp.contestantOrder : [];
