@@ -179,52 +179,6 @@ async function fetchState() {
     if (!latestState) $("feedback").textContent = "Connecting to the live competition…";
   }
 }
-// Full-screen presentation controls. The browser's native Escape handling exits fullscreen.
-const fullscreenButton = $("fullscreen-toggle");
-let fullscreenHideTimer = null;
-function isAudienceFullscreen() {
-  return document.fullscreenElement === document.documentElement;
-}
-function revealFullscreenButton() {
-  if (!fullscreenButton) return;
-  fullscreenButton.classList.remove("is-hidden");
-  if (fullscreenHideTimer) clearTimeout(fullscreenHideTimer);
-  if (isAudienceFullscreen()) {
-    fullscreenHideTimer = setTimeout(() => {
-      if (isAudienceFullscreen()) fullscreenButton.classList.add("is-hidden");
-    }, 3000);
-  }
-}
-async function toggleAudienceFullscreen() {
-  try {
-    if (!isAudienceFullscreen()) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (error) {
-    // Fullscreen may be unavailable in embedded or restricted browsers.
-    fullscreenButton?.classList.remove("is-hidden");
-    fullscreenButton?.setAttribute("title", "Full screen is not available in this browser. Try opening the page directly.");
-  }
-}
-if (fullscreenButton) {
-  fullscreenButton.addEventListener("click", toggleAudienceFullscreen);
-  document.addEventListener("fullscreenchange", () => {
-    const active = isAudienceFullscreen();
-    fullscreenButton.textContent = active ? "⛶ Exit Full Screen" : "⛶ Full Screen";
-    fullscreenButton.setAttribute("aria-label", active ? "Exit full screen" : "Enter full screen");
-    fullscreenButton.classList.remove("is-hidden");
-    if (fullscreenHideTimer) clearTimeout(fullscreenHideTimer);
-    if (active) revealFullscreenButton();
-  });
-  ["pointermove", "pointerdown", "touchstart"].forEach(eventName => {
-    document.addEventListener(eventName, () => {
-      if (isAudienceFullscreen()) revealFullscreenButton();
-    }, { passive: true });
-  });
-}
-
 if (!competitionId) {
   $("feedback").textContent = "Missing competition ID in the page link.";
   throw new Error("Missing competition ID");
