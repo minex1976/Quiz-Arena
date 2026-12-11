@@ -165,29 +165,81 @@
 @media(max-width:600px){.fullscreen-toggle{top:8px;right:8px;padding:8px 11px;font-size:11px}}
 
 
-/* FINAL HEADER-TO-BOARD SPACING FIX
-   Remove the flexible 1fr middle row that was stretching the arena stage
-   and leaving a large empty area between the header and question board. */
+/* FULL-VIEWPORT AUDIENCE LAYOUT
+   Keep the header close to the board while allowing the board/stage to use
+   the remaining viewport height. This avoids both the old header gap and
+   the compressed-top/empty-bottom layout. */
 @media (min-width: 601px) {
-  html, body { height: 100%; }
+  html, body { width:100%; height:100%; }
   body {
-    height: 100dvh;
-    min-height: 0;
-    display: grid;
-    grid-template-rows: auto auto auto auto;
-    align-content: start;
-    gap: 8px;
-    overflow: hidden;
+    height:100dvh;
+    min-height:0;
+    display:grid;
+    grid-template-rows:auto minmax(0,1fr) auto auto;
+    align-content:stretch;
+    gap:clamp(5px,.8vh,10px);
+    overflow:hidden;
   }
-  .topbar { margin: 0; }
+  .topbar { margin:0; }
   .arena-stage {
-    height: clamp(170px, 31vh, 270px);
-    min-height: 0;
-    max-height: none;
-    margin: 0;
-    align-self: start;
+    height:auto;
+    min-height:0;
+    max-height:none;
+    margin:0;
+    align-self:stretch;
+    display:flex;
   }
-  .question-board { height: 100%; }
+  .question-board {
+    height:100%;
+    min-height:0;
+    flex:1 1 auto;
+  }
+}
+
+/* Portrait full-screen layout: compact header, flexible board, contestants,
+   and footer all share the available viewport instead of leaving a blank tail. */
+@media (max-width:600px) and (orientation:portrait) {
+  html, body {
+    width:100%;
+    height:100%;
+    min-height:0;
+    overflow:hidden;
+  }
+  body {
+    height:100dvh;
+    min-height:0;
+    display:grid;
+    grid-template-rows:auto minmax(0,1fr) auto auto;
+    align-content:stretch;
+    gap:6px;
+    padding:7px 7px 8px;
+    overflow:hidden;
+  }
+  .topbar { margin:0; padding-bottom:6px; }
+  .arena-stage {
+    display:flex;
+    width:100%;
+    height:auto;
+    min-height:0;
+    margin:0;
+    align-self:stretch;
+  }
+  .question-board {
+    width:100%;
+    height:100%;
+    min-height:0;
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+  }
+  .question-grid {
+    flex:1 1 auto;
+    min-height:0;
+    grid-template-rows:repeat(8,minmax(0,1fr));
+    grid-auto-rows:unset;
+  }
+  .contestants-section { margin:0; }
+  .screen-footer { margin:0; }
 }
 
 /* Compact phone landscape without an expanding 1fr row. */
@@ -236,4 +288,75 @@
     margin: 0;
   }
   .contestants-section { flex: 0 0 auto; margin-top: 0; }
+}
+
+/* Adaptive full-screen audience composition. These final rules intentionally
+   override older responsive experiments above so the viewport is shared by
+   the header, board, contestant panel and footer without page scrolling. */
+html, body { width:100%; height:100%; min-height:0; }
+body {
+  height:100vh;
+  height:100dvh;
+  min-height:0;
+  display:grid !important;
+  grid-template-rows:auto minmax(150px,1fr) minmax(82px,27vh) auto !important;
+  align-content:stretch !important;
+  gap:clamp(4px,.7vh,9px) !important;
+  padding:clamp(6px,.8vw,12px) !important;
+  overflow:hidden !important;
+}
+.topbar { margin:0 !important; min-height:0; }
+.arena-stage { display:flex !important; height:auto !important; min-height:0 !important; max-height:none !important; margin:0 !important; align-self:stretch; }
+.question-board { width:100%; height:100% !important; min-height:0 !important; flex:1 1 auto; overflow:hidden; }
+.question-grid { flex:1 1 auto; min-height:0; align-content:stretch; }
+.contestants-section {
+  min-height:0 !important;
+  max-height:27vh;
+  height:27vh;
+  margin:0 !important;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+.contestant-grid {
+  flex:1 1 auto;
+  min-height:0;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));
+  grid-template-rows:repeat(2,minmax(0,1fr));
+  grid-auto-flow:row;
+  grid-auto-rows:minmax(0,1fr);
+  align-content:stretch;
+  overflow:hidden;
+}
+.contestant-card { min-height:0 !important; height:100%; padding:clamp(3px,.55vw,8px); gap:clamp(4px,.6vw,9px); }
+.contestant-avatar { flex-basis:clamp(22px,2.5vw,38px); width:clamp(22px,2.5vw,38px); }
+.contestant-name { font-size:clamp(9px,.95vw,14px); }
+.contestant-score { font-size:clamp(13px,1.45vw,22px); }
+.contestant-meta { font-size:clamp(7px,.58vw,9px); }
+.screen-footer { min-height:10px; }
+
+@media (max-width:760px) and (orientation:landscape) {
+  body { grid-template-rows:auto minmax(110px,1fr) minmax(66px,25vh) auto !important; }
+  .contestants-section { height:25vh; max-height:25vh; }
+  .contestant-grid { grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:600px) and (orientation:portrait) {
+  body { grid-template-rows:auto minmax(220px,1fr) minmax(105px,32vh) auto !important; gap:5px !important; padding:6px !important; }
+  .topbar { padding-bottom:5px; }
+  .arena-stage { display:flex !important; }
+  .question-board { padding:0 6px 5px; }
+  .question-grid { grid-template-columns:repeat(5,minmax(0,1fr)); grid-template-rows:repeat(8,minmax(0,1fr)); grid-auto-rows:unset; gap:4px; }
+  .contestants-section { height:32vh; max-height:32vh; padding:0 6px 6px; }
+  .contestant-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(3,minmax(0,1fr)); grid-auto-rows:unset; gap:4px; }
+  .contestant-card { padding:4px; gap:5px; border-radius:9px; }
+  .contestant-avatar { flex-basis:25px; width:25px; }
+  .contestant-name { font-size:10px; }
+  .contestant-score { font-size:14px; }
+  .contestant-meta { font-size:7px; }
+  .screen-footer { font-size:7px; }
+}
+@media (max-height:430px) {
+  body { grid-template-rows:auto minmax(95px,1fr) minmax(58px,23vh) auto !important; }
+  .contestants-section { height:23vh; max-height:23vh; }
+  .contestant-card { padding:2px 4px; }
 }
