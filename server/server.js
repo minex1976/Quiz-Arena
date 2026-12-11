@@ -367,7 +367,10 @@ app.post("/api/competitions/:id/contestants", requireAdmin, async (req, res) => 
     if (!name) return res.status(400).json({ error: "Contestant name is required." });
     const contestantId = id();
     const pin = c.competitionType === "contestant_driven" ? String(crypto.randomInt(100000,1000000)) : null;
-    const contestant = { id: contestantId, name, school: String(req.body.school || ""), score: 0, correct: 0, missed: 0, attempts: 0, joinedAt: now(), ...(pin ? { pinHash: await bcrypt.hash(pin,12), pinUpdatedAt: now() } : {}) };
+    const photoRaw = String(req.body.profilePicture || "").trim();
+    let profilePicture = "";
+    if (photoRaw) { try { const u = new URL(photoRaw); if (["http:","https:"].includes(u.protocol)) profilePicture = u.href; } catch {} }
+    const contestant = { id: contestantId, name, school: String(req.body.school || ""), profilePicture, score: 0, correct: 0, missed: 0, attempts: 0, joinedAt: now(), ...(pin ? { pinHash: await bcrypt.hash(pin,12), pinUpdatedAt: now() } : {}) };
     await put(`competitions/${req.params.id}/contestants/${contestantId}`, contestant);
     await ref(`competitions/${req.params.id}/contestantOrder`).transaction(order => [...(Array.isArray(order) ? order : Object.keys(c.contestants || {})).filter(pid => pid !== contestantId), contestantId]);
     await patch(`competitions/${req.params.id}`, { setupStage: "contestants" });
@@ -811,7 +814,7 @@ app.get("/api/competitions/:id/results", requireAdmin, async (req, res) => {
   catch (e) { res.status(e.status || 500).json({ error:e.message }); }
 });
 function rankings(c) {
-  return Object.values(c.contestants || {}).map(x => ({ id:x.id, name:x.name, school:x.school, score:x.score||0, correct:x.correct||0, missed:x.missed||0, attempts:x.attempts||0 }))
+  return Object.values(c.contestants || {}).map(x => ({ id:x.id, name:x.name, school:x.school, profilePicture:x.profilePicture||"", score:x.score||0, correct:x.correct||0, missed:x.missed||0, attempts:x.attempts||0 }))
     .sort((a,b)=>b.score-a.score || b.correct-a.correct || a.missed-b.missed);
 }
 function publicState(c) {
