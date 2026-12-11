@@ -5,3 +5,41 @@
 .history-title{margin:22px 0 10px;color:#e7c783;font-size:15px}
 
 .import-progress{margin:12px 0;padding:12px;border:1px solid #315b8e;border-radius:12px;background:#0d2039}.progress-head{display:flex;justify-content:space-between;gap:10px;color:#dbeaff;font-size:13px;margin-bottom:8px}.progress-track{height:9px;border-radius:20px;background:#263b58;overflow:hidden}.progress-track i{display:block;width:0;height:100%;border-radius:20px;background:linear-gradient(90deg,#1976e8,#ffc629);transition:width .2s ease}.import-progress.hidden{display:none}
+
+/* Responsive administration and compact progress history */
+.contestant-person{display:flex;align-items:center;gap:10px;min-width:150px}
+.contestant-avatar{width:38px;height:38px;flex:0 0 38px;object-fit:cover;border-radius:50%;border:1px solid #526985;background:#203550}
+.avatar-fallback{display:grid;place-items:center;font-weight:800;color:#f2d28f}
+.progress-student,.progress-attempt{border:1px solid var(--line);border-radius:12px;background:#142238;margin:9px 0;overflow:hidden}
+.progress-student>summary,.progress-attempt>summary{cursor:pointer;list-style:none;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.progress-student>summary::-webkit-details-marker,.progress-attempt>summary::-webkit-details-marker{display:none}
+.progress-student>summary:after,.progress-attempt>summary:after{content:"＋";color:var(--gold);font-weight:900}
+.progress-student[open]>summary:after,.progress-attempt[open]>summary:after{content:"−"}
+.progress-student>summary span,.progress-attempt>summary small{color:var(--muted);font-size:12px}
+.progress-attempts{padding:0 12px 12px}
+.progress-attempt{background:#0e1b2d}
+.progress-attempt>summary{align-items:flex-start;flex-direction:column;gap:3px}
+.progress-attempt .tablewrap{overflow-x:auto;padding:0 10px 10px}
+@media(max-width:850px){
+ .app{display:block;min-height:100dvh}
+ .sidebar{position:relative;top:auto;height:auto;padding:10px 12px;border-right:0;border-bottom:1px solid #263950}
+ .brand{padding:2px 4px 10px}
+ .sidebar nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:5px;scrollbar-width:thin}
+ .nav{white-space:nowrap;flex:0 0 auto;padding:9px 11px;font-size:13px}
+ .sidebottom{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 4px 0;margin-top:0}
+ .logout{width:auto;margin:0}
+ .app main{padding:16px 12px;max-width:none}
+ .panel{min-width:0}
+ .twocol{grid-template-columns:minmax(0,1fr)!important}
+ .inline{display:grid!important;grid-template-columns:minmax(0,1fr)!important}
+ .inline label,.inline button{width:100%;min-width:0}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ table{min-width:620px}
+ .tablewrap{max-width:100%;overflow-x:auto}
+}
+@media(max-width:480px){
+ .app main{padding:12px 9px}
+ .panel{padding:14px!important;border-radius:13px}
+ .login-card{padding:22px}
+ .progress-student>summary{padding:12px}
+}
