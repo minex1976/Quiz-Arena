@@ -2,7 +2,6 @@ const params = new URLSearchParams(location.search);
 const competitionId = params.get("id");
 const API = (params.get("api") || location.origin).replace(/\/+$/, "");
 let tick = null, socket = null, refreshTimer = null, latestState = null, lastQuestionSnapshot = null;
-let contestantPage = 0, contestantRotationTimer = null, lastContestantList = [];
 const $ = id => document.getElementById(id);
 const letters = ["A", "B", "C", "D", "E", "F"];
 
@@ -31,57 +30,26 @@ function renderQuestionBoard(s) {
   const current = s.activeQuestion?.number || s.lastResult?.questionNumber || (list.length ? "READY" : "--");
   $("qnumber").textContent = `${current} / ${list.length || "--"}`;
 }
-function contestantPageCapacity() {
-  const portrait = window.matchMedia("(orientation: portrait)").matches;
-  const smallLandscape = window.innerWidth <= 760 && !portrait;
-  const shortScreen = window.innerHeight < 520;
-  if (portrait) return shortScreen ? 4 : 6;
-  if (smallLandscape) return shortScreen ? 6 : 8;
-  return shortScreen ? 8 : 12;
-}
 function renderPlayers(s) {
   const players = $("players");
   players.replaceChildren();
   const list = [...(s.rankings?.length ? s.rankings : (s.contestants || []))]
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
-  lastContestantList = list;
-  const capacity = contestantPageCapacity();
-  const pageCount = Math.max(1, Math.ceil(list.length / capacity));
-  contestantPage = contestantPage % pageCount;
-  const start = contestantPage * capacity;
-  const visible = list.slice(start, start + capacity);
-  $("contestant-count").textContent = list.length > capacity
-    ? `${list.length} PARTICIPANTS · SHOWING ${start + 1}–${Math.min(start + capacity, list.length)}`
-    : `${list.length} PARTICIPANT${list.length === 1 ? "" : "S"}`;
-  visible.forEach((p, index) => {
-    const overallIndex = start + index;
-    const card = make("article", "contestant-card" + (overallIndex === 0 && Number(p.score || 0) > 0 ? " leader" : ""));
+  // CSS automatically creates readable columns and additional rows as needed.
+  $("contestant-count").textContent = `${list.length} PARTICIPANT${list.length === 1 ? "" : "S"}`;
+  list.forEach((p, index) => {
+    const card = make("article", "contestant-card" + (index === 0 && Number(p.score || 0) > 0 ? " leader" : ""));
     const avatar = make("div", "contestant-avatar", (p.name || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase());
     const info = make("div", "contestant-info");
     info.append(make("strong", "contestant-name", p.name || "Contestant"));
+    info.append(make("span", "contestant-meta", `${Number(p.correct || 0)} correct answers`));
     const score = make("div", "contestant-score", String(Number(p.score || 0)));
     score.append(make("small", "score-label", "POINTS"));
-    info.append(score);
-    info.append(make("span", "contestant-meta", `${Number(p.correct || 0)} correct answers`));
-    card.append(avatar, info);
-    if (overallIndex === 0 && Number(p.score || 0) > 0) card.append(make("span", "leader-crown", "★"));
+    card.append(avatar, info, score);
+    if (index === 0 && Number(p.score || 0) > 0) card.append(make("span", "leader-crown", "★"));
     players.appendChild(card);
   });
-  players.dataset.page = String(contestantPage + 1);
-  players.dataset.pages = String(pageCount);
 }
-function scheduleContestantRotation() {
-  clearInterval(contestantRotationTimer);
-  contestantRotationTimer = setInterval(() => {
-    if (!latestState) return;
-    const capacity = contestantPageCapacity();
-    const pages = Math.ceil(lastContestantList.length / capacity);
-    if (pages <= 1) return;
-    contestantPage = (contestantPage + 1) % pages;
-    renderPlayers(latestState);
-  }, 8000);
-}
-
 function renderOptions(q, result) {
   const options = $("options");
   options.replaceChildren();
@@ -271,6 +239,5 @@ if (window.io) {
   socket.on("connect_error", () => { if (!latestState) $("feedback").textContent = "Live connection unavailable. Reconnecting…"; });
 }
 refreshTimer = setInterval(fetchState, 15000);
-window.addEventListener("resize", () => { if (latestState) renderPlayers(latestState); if (latestState?.activeQuestion) fitQuestionCard(latestState.activeQuestion); });
-scheduleContestantRotation();
-window.addEventListener("beforeunload", () => { clearInterval(tick); clearInterval(refreshTimer); clearInterval(contestantRotationTimer); if (socket) socket.disconnect(); });
+window.addEventListener("resize", () => { if (latestState?.activeQuestion) fitQuestionCard(latestState.activeQuestion); });
+window.addEventListener("beforeunload", () => { clearInterval(tick); clearInterval(refreshTimer); if (socket) socket.disconnect(); });
