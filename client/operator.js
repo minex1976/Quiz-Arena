@@ -88,6 +88,9 @@
     $("nextSubjectBtn").disabled = state.status !== "running" || active;
     $("finishBtn").disabled = !["running","paused"].includes(state.status) || active;
     $("closeQuestionBtn").disabled = !active || state.status !== "running";
+    const published = !!state.publishedResults?.published;
+    $("publishResultsBtn").textContent = published ? "Hide Published Results" : "🏆 Publish Results";
+    $("publishResultsBtn").disabled = state.status !== "finished" && !published;
   }
   function renderQuestionGrid() {
     const questions = state.questions || [];
@@ -204,7 +207,7 @@
     socket.on("disconnect", () => setConnection(false, "Reconnecting"));
     socket.on("connect_error", () => setConnection(false, "Offline"));
     ["competition:state","competition:started","competition:paused","competition:resumed","competition:settings",
-     "question:opened","answer:result","result:cleared","subject:changed","turn:changed","contestant:added","competition:finished"]
+     "question:opened","answer:result","result:cleared","subject:changed","turn:changed","contestant:added","competition:finished","results:published","results:unpublished"]
       .forEach(event => socket.on(event, syncAfterEvent));
   }
   async function boot() {
@@ -278,6 +281,14 @@
   };
   $("finishBtn").onclick = async () => {
     if (confirm("Finish this competition now? This cannot be undone.")) await act("finish");
+  };
+  $("publishResultsBtn").onclick = async () => {
+    const isPublished = !!state?.publishedResults?.published;
+    const action = isPublished ? "unpublish-results" : "publish-results";
+    const message = isPublished
+      ? "Hide the published results from the audience? The saved scores will remain unchanged."
+      : "Publish the final ranking and medals to the audience display?";
+    if (confirm(message)) await act(action);
   };
   boot();
 })();
