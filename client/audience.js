@@ -115,6 +115,28 @@ function fitQuestionCard(q) {
     : (totalLength > 210 || shortViewport ? "compact" : "normal");
 }
 
+
+function renderPublishedResults(s) {
+  const panel = $("publishedResults");
+  const published = s.publishedResults;
+  panel.hidden = !(published && published.published && Array.isArray(published.results));
+  if (panel.hidden) return;
+  $("results-event-name").textContent = s.name || "QuizArena";
+  const list = $("published-results-list");
+  list.replaceChildren();
+  const medals = {1:"🥇", 2:"🥈", 3:"🥉"};
+  published.results.forEach((person, index) => {
+    const row = make("div", "published-result-row" + (person.rank <= 3 ? ` medal-place place-${person.rank}` : ""));
+    const rank = make("div", "published-result-rank", medals[person.rank] || String(person.rank));
+    const details = make("div", "published-result-person");
+    details.append(make("strong", "published-result-name", person.name || "Contestant"));
+    if (person.school) details.append(make("small", "published-result-school", person.school));
+    const score = make("strong", "published-result-score", `${Number(person.score || 0)} pts`);
+    row.append(rank, details, score);
+    list.appendChild(row);
+  });
+}
+
 function render(s) {
   if (!s) return;
   latestState = s;
@@ -123,6 +145,7 @@ function render(s) {
   $("subject").textContent = s.subject?.name || "Waiting for subject";
   renderQuestionBoard(s);
   renderPlayers(s);
+  renderPublishedResults(s);
 
   const q = s.activeQuestion;
   if (q) lastQuestionSnapshot = q;
@@ -202,7 +225,7 @@ if (window.io) {
   socket = io(API, { transports: ["websocket", "polling"], reconnection: true });
   socket.on("connect", () => { socket.emit("competition:join", { competitionId }); fetchState(); });
   socket.on("competition:state", render);
-  ["competition:started", "competition:paused", "competition:resumed", "competition:details", "question:opened", "result:cleared", "subject:changed", "turn:changed", "contestant:added", "competition:finished"].forEach(ev => socket.on(ev, fetchState));
+  ["competition:started", "competition:paused", "competition:resumed", "competition:details", "question:opened", "result:cleared", "subject:changed", "turn:changed", "contestant:added", "competition:finished", "results:published", "results:unpublished"].forEach(ev => socket.on(ev, fetchState));
   socket.on("answer:result", result => { if (lastQuestionSnapshot) lastQuestionSnapshot = { ...lastQuestionSnapshot, options: result.options || lastQuestionSnapshot.options }; fetchState(); });
   socket.on("connect_error", () => { if (!latestState) $("feedback").textContent = "Live connection unavailable. Reconnecting…"; });
 }
