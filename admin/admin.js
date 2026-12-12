@@ -219,7 +219,18 @@
       e.target.reset();await loadAll();await loadC(d.competition.id);go("contestants");msg(S.c?.competitionType==="individual"?"Competition created. You can skip contestant registration and continue to subjects.":"Competition created. Register contestants, then submit to continue.","success");
     }catch(x){msg(x.message,"error")}
   };
-  $("contestantForm").onsubmit=async e=>{e.preventDefault();if(!S.c)return msg("Select a competition first.","error");try{const added=await api(`/api/competitions/${cid()}/contestants`,{method:"POST",body:JSON.stringify({name:$("pName").value.trim(),school:$("pSchool").value.trim(),profilePicture:$("pPhoto").value.trim()})});e.target.reset();await loadC(S.c.id);if(added.contestant?.pin)alert(`Contestant PIN for ${added.contestant.name}: ${added.contestant.pin}\n\nGive this PIN to the contestant now. It is stored securely and cannot be viewed again.`);msg("Contestant added.","success")}catch(x){msg(x.message,"error")}};
+  async function photoAsDataUrl(file){
+    if(!file)return "";
+    if(!file.type.startsWith("image/"))throw Error("Choose an image file.");
+    if(file.size>12*1024*1024)throw Error("Choose an image smaller than 12 MB.");
+    const source=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error("Could not read the selected image."));reader.readAsDataURL(file)});
+    const image=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error("The selected image could not be opened."));img.src=source});
+    const scale=Math.min(1,640/Math.max(image.width,image.height));
+    const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+    canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL("image/jpeg",.78);
+  }
+  $("contestantForm").onsubmit=async e=>{e.preventDefault();if(!S.c)return msg("Select a competition first.","error");try{const profilePicture=await photoAsDataUrl($("pPhotoFile").files[0]);const added=await api(`/api/competitions/${cid()}/contestants`,{method:"POST",body:JSON.stringify({name:$("pName").value.trim(),school:$("pSchool").value.trim(),profilePicture})});e.target.reset();await loadC(S.c.id);if(added.contestant?.pin)alert(`Contestant PIN for ${added.contestant.name}: ${added.contestant.pin}\n\nGive this PIN to the contestant now. It is stored securely and cannot be viewed again.`);msg("Contestant added.","success")}catch(x){msg(x.message,"error")}};
   $("submitContestants").onclick=async()=>{if(!S.c)return msg("Select a competition first.","error");try{await api(`/api/competitions/${cid()}/setup/submit-contestants`,{method:"POST",body:"{}"});await loadC(S.c.id);go("subjects");msg(S.c?.competitionType==="individual"?"Contestant registration skipped. Add subjects and publish questions.":"Contestants confirmed. Add subjects and publish their questions.","success")}catch(e){msg(e.message,"error")}};
   $("subjectForm").onsubmit=async e=>{e.preventDefault();if(!S.c)return msg("Select a competition first.","error");try{const d=await api(`/api/competitions/${cid()}/subjects`,{method:"POST",body:JSON.stringify({name:$("sName").value.trim(),timerSeconds:+$("sTimer").value})});e.target.reset();await loadC(S.c.id);S.sid=d.subject.id;renderSubjects();renderEditor();msg("Subject added. Import or enter its questions.","success")}catch(x){msg(x.message,"error")}};
   $("preview").onclick=async()=>{
