@@ -195,3 +195,77 @@
 .published-result-row.place-3{border:2px solid #c88b5b;background:linear-gradient(100deg,#58351f,#102b50)}
 .results-footer{text-align:center;margin-top:16px;color:#ffda69;font-size:clamp(10px,1.5vw,15px);font-weight:900;letter-spacing:1px}
 @media(max-width:600px){.published-results{padding:7px}.results-card{width:100%;max-height:96dvh;padding:12px}.published-result-row{gap:7px;padding:8px}.published-result-rank{font-size:23px}}
+
+/* Published results are a true viewport overlay, above the header and all audience panels. */
+body > .published-results {
+  position: fixed !important;
+  z-index: 10000 !important;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding: clamp(6px, 1.5vh, 18px) clamp(7px, 2vw, 24px);
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+body > .published-results[hidden] { display: none !important; }
+.published-results .results-card {
+  width: min(100%, 1050px);
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(7px, 1.3vh, 15px) clamp(9px, 1.5vw, 20px);
+}
+.published-results .results-heading {
+  flex: 0 0 auto;
+  margin: 0 0 clamp(4px, .8vh, 10px);
+}
+.published-results .results-heading h1 {
+  font-size: clamp(18px, 3.1vh, 36px);
+  line-height: 1.05;
+  margin: 2px 0;
+}
+.published-results .results-heading .eyebrow { font-size: clamp(7px, 1.1vh, 11px); }
+.published-results .results-heading p { font-size: clamp(9px, 1.4vh, 13px); }
+.published-results .published-results-list {
+  --result-rows: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(var(--result-rows), minmax(0, 1fr));
+  gap: clamp(2px, .45vh, 6px);
+  overflow: hidden;
+}
+.published-results .published-result-row {
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: clamp(28px, 5vh, 54px) minmax(0, 1fr) auto;
+  gap: clamp(5px, 1vw, 12px);
+  padding: clamp(2px, .55vh, 7px) clamp(5px, .9vw, 11px);
+  border-radius: clamp(5px, .8vh, 10px);
+}
+.published-results .published-result-rank { font-size: clamp(13px, 2.4vh, 27px); }
+.published-results .published-result-name { font-size: clamp(10px, 1.8vh, 19px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.published-results .published-result-school { font-size: clamp(7px, 1.1vh, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.published-results .published-result-score { font-size: clamp(10px, 1.9vh, 20px); }
+.published-results .results-footer {
+  flex: 0 0 auto;
+  margin-top: clamp(3px, .6vh, 8px);
+  font-size: clamp(7px, 1.15vh, 12px);
+  line-height: 1.1;
+}
+@media (max-width: 600px) {
+  body > .published-results { padding: 5px; }
+  .published-results .results-card { padding: 7px; border-width: 2px; }
+  .published-results .published-result-row { gap: 5px; padding: 2px 5px; }
+  .published-results .published-result-rank { font-size: clamp(12px, 2.1vh, 22px); }
+  .published-results .published-result-name { font-size: clamp(9px, 1.65vh, 15px); }
+  .published-results .published-result-score { font-size: clamp(9px, 1.6vh, 15px); }
+}
