@@ -23,7 +23,8 @@ function renderQuestionBoard(s) {
   const boardSize = Math.max(40, Number(s.settings?.columns || 10) * Number(s.settings?.rows || 4));
   for (let number = 1; number <= boardSize; number++) {
     const q = byNumber.get(number);
-    const tile = make("div", "question-tile" + (q?.attempted ? " completed" : "") + (s.activeQuestion?.id === q?.id && q ? " active" : "") + (!q ? " unavailable" : ""), number);
+    const isActive = !!(s.activeQuestion?.id === q?.id && q);
+    const tile = make("div", "question-tile" + (q?.attempted ? " picked" : " available") + (isActive ? " active" : "") + (!q ? " unavailable" : ""), number);
     grid.appendChild(tile);
   }
   grid.style.setProperty("--columns", 10);
@@ -35,17 +36,30 @@ function renderPlayers(s) {
   players.replaceChildren();
   const list = [...(s.rankings?.length ? s.rankings : (s.contestants || []))]
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
-  // CSS automatically creates readable columns and additional rows as needed.
   $("contestant-count").textContent = `${list.length} PARTICIPANT${list.length === 1 ? "" : "S"}`;
   list.forEach((p, index) => {
     const card = make("article", "contestant-card" + (index === 0 && Number(p.score || 0) > 0 ? " leader" : ""));
-    const avatar = make("div", "contestant-avatar", (p.name || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase());
-    const info = make("div", "contestant-info");
-    info.append(make("strong", "contestant-name", p.name || "Contestant"));
-    info.append(make("span", "contestant-meta", `${Number(p.correct || 0)} correct answers`));
+    const avatar = p.profilePicture ? document.createElement("img") : make("div", "contestant-avatar");
+    if (p.profilePicture) {
+      avatar.className = "contestant-avatar contestant-photo";
+      avatar.src = p.profilePicture;
+      avatar.alt = `${p.name || "Contestant"} profile photo`;
+      avatar.loading = "lazy";
+      avatar.onerror = () => { const fallback = make("div", "contestant-avatar", (p.name || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase()); avatar.replaceWith(fallback); };
+    } else {
+      avatar.textContent = (p.name || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase();
+    }
+    const name = make("strong", "contestant-name", p.name || "Contestant");
     const score = make("div", "contestant-score", String(Number(p.score || 0)));
     score.append(make("small", "score-label", "POINTS"));
-    card.append(avatar, info, score);
+    const correct = Number(p.correct || 0), attempts = Number(p.attempts || 0);
+    const percent = attempts > 0 ? Math.max(0, Math.min(100, correct / attempts * 100)) : 0;
+    const progress = make("div", "contestant-progress");
+    progress.setAttribute("role", "progressbar");
+    progress.setAttribute("aria-label", `${correct} correct answers out of ${attempts} attempts`);
+    progress.setAttribute("aria-valuemin", "0"); progress.setAttribute("aria-valuemax", "100"); progress.setAttribute("aria-valuenow", String(Math.round(percent)));
+    const fill = make("span", "contestant-progress-fill"); fill.style.width = `${percent}%`; progress.appendChild(fill);
+    card.append(avatar, name, score, progress);
     if (index === 0 && Number(p.score || 0) > 0) card.append(make("span", "leader-crown", "★"));
     players.appendChild(card);
   });
