@@ -93,7 +93,7 @@ async function requireAdmin(req, res, next) {
     const operatorPaths = new Set([
       "POST /select-contestant", "POST /open-question", "POST /submit-answer",
       "POST /close-question", "POST /pause", "POST /resume",
-      "POST /next-subject", "POST /finish"
+      "POST /next-subject", "POST /finish", "POST /publish-results"
     ]);
     const isScopedOperator = payload.role === "operator" &&
       String(payload.competitionId || "") === String(req.params.id || "") &&
@@ -594,13 +594,13 @@ app.post("/api/competitions/:id/restart", requireAdmin, async (req, res) => {
       runId, startedAt: c.startedAt || null, finishedAt: c.finishedAt || now(), archivedAt: now(),
       contestants: c.contestants || {}, attempts: c.attempts || {}, questions: c.questions || {},
       lastResult: c.lastResult || null, currentSubjectId: c.currentSubjectId || null,
-      rankings: rankings(c)
+      publishedResults: c.publishedResults || null, rankings: rankings(c)
     };
     await put(`competitions/${req.params.id}/history/${runId}`, snapshot);
     const updates = {
       status: "running", setupStage: "results", currentSubjectId: firstSubjectId, currentContestantId: null,
       turnIndex: 0, lastTurnChangeAt: 0, activeQuestionId: null, questionDeadline: null, pausedAt: null, pausedRemainingMs: null,
-      startedAt: now(), finishedAt: null, lastResult: null, attempts: {}
+      startedAt: now(), finishedAt: null, lastResult: null, publishedResults: { published:false, results:[] }, attempts: {}
     };
     for (const [qid, question] of Object.entries(c.questions || {})) updates[`questions/${qid}/attempted`] = false;
     for (const [pid] of Object.entries(c.contestants || {})) {
@@ -812,6 +812,31 @@ app.post("/api/competitions/:id/finish", requireAdmin, async (req, res) => {
     res.json({ results });
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
+app.post("/api/competitions/:id/publish-results", requireAdmin, async (req, res) => {
+  try {
+    const c = await loadCompetition(req.params.id);
+    if (c.status !== "finished") return res.status(409).json({ error: "Finish the competition before publishing its results." });
+    const results = rankings(c);
+    let previousRank = 0, previousScore = null;
+    const rankedResults = results.map((person, index) => {
+      const score = Number(person.score || 0);
+      const rank = previousScore !== null && score === previousScore ? previousRank : index + 1;
+      previousRank = rank; previousScore = score;
+      return { ...person, rank };
+    });
+    const publishedResults = { published: true, publishedAt: now(), results: rankedResults };
+    await patch(`competitions/${req.params.id}`, { publishedResults });
+    emitCompetition(req.params.id, "results:published", publishedResults);
+    res.json({ publishedResults });
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+app.post("/api/competitions/:id/unpublish-results", requireAdmin, async (req, res) => {
+  try {
+    await patch(`competitions/${req.params.id}`, { "publishedResults/published": false, "publishedResults/unpublishedAt": now() });
+    emitCompetition(req.params.id, "results:unpublished", { published: false });
+    res.json({ ok: true });
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
 app.get("/api/competitions/:id/results", requireAdmin, async (req, res) => {
   try { const c = await loadCompetition(req.params.id); res.json({ results:rankings(c) }); }
   catch (e) { res.status(e.status || 500).json({ error:e.message }); }
@@ -834,7 +859,7 @@ function publicState(c) {
     contestants, currentContestantId:c.currentContestantId,
     currentContestant: (()=>{const p=c.contestants?.[c.currentContestantId];if(!p)return null;const {pinHash,...safe}=p;return safe;})(),
     questions, activeQuestion:active ? {id:active.id,number:active.number,text:active.text,options:active.options,imageUrl:active.imageUrl,deadline:c.questionDeadline}:null,
-    lastResult:c.lastResult || null, rankings:rankings(c)
+    lastResult:c.lastResult || null, rankings:rankings(c), publishedResults:c.publishedResults || { published:false, results:[] }
   };
 }
 app.get("/api/public/competitions/:id/state", async (req,res)=>{
