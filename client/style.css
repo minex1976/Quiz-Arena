@@ -176,3 +176,22 @@
 .legend-dot.available{background:#17d879}.legend-dot.picked{background:#ee4050}.legend-dot.current{background:#ffc629}
 /* A returned saved attempt is indexed by question ID, so its green marks survive reloads. */
 .card.done .answered-mark{right:50%;top:auto;bottom:5px;transform:translateX(50%);font-size:15px;color:#a9ffe0}
+
+
+/* Published final standings overlay. It leaves the existing responsive audience layout intact. */
+.published-results{position:fixed;z-index:20;inset:0;display:flex;align-items:center;justify-content:center;padding:clamp(10px,3vw,36px);background:rgba(1,8,24,.91);backdrop-filter:blur(8px);overflow:auto}
+.published-results[hidden]{display:none}
+.results-card{width:min(900px,96vw);max-height:94dvh;overflow:auto;padding:clamp(14px,2.5vw,30px);border:3px solid #f5c542;background:linear-gradient(145deg,#0b2b5e,#04132f);}
+.results-heading{text-align:center;margin-bottom:clamp(10px,2vh,20px)}
+.results-heading h1{font-size:clamp(25px,4vw,48px);margin:5px 0;color:#ffda69}
+.results-heading p{margin:0;color:#b9cbe7;font-weight:700}
+.published-results-list{display:flex;flex-direction:column;gap:7px}
+.published-result-row{display:grid;grid-template-columns:clamp(42px,6vw,68px) minmax(0,1fr) auto;align-items:center;gap:12px;padding:clamp(8px,1.2vw,13px);border:1px solid #2e5d9c;border-radius:12px;background:linear-gradient(100deg,#0b2b5e,#061a3c)}
+.published-result-rank{font-size:clamp(20px,3vw,32px);font-weight:900;text-align:center;color:#dce9ff}
+.published-result-person{display:flex;flex-direction:column;min-width:0;gap:3px}.published-result-name{font-size:clamp(14px,2vw,21px);overflow-wrap:anywhere}.published-result-school{font-size:clamp(10px,1.2vw,13px);color:#a9bddb}
+.published-result-score{font-size:clamp(15px,2.3vw,25px);color:#ffcf3e;white-space:nowrap}
+.published-result-row.place-1{border:2px solid #f6cf50;background:linear-gradient(100deg,#62470d,#102b50)}
+.published-result-row.place-2{border:2px solid #c5d4e8;background:linear-gradient(100deg,#34475e,#102b50)}
+.published-result-row.place-3{border:2px solid #c88b5b;background:linear-gradient(100deg,#58351f,#102b50)}
+.results-footer{text-align:center;margin-top:16px;color:#ffda69;font-size:clamp(10px,1.5vw,15px);font-weight:900;letter-spacing:1px}
+@media(max-width:600px){.published-results{padding:7px}.results-card{width:100%;max-height:96dvh;padding:12px}.published-result-row{gap:7px;padding:8px}.published-result-rank{font-size:23px}}
