@@ -125,6 +125,7 @@ function renderPublishedResults(s) {
   const list = $("published-results-list");
   list.replaceChildren();
   const medals = {1:"🥇", 2:"🥈", 3:"🥉"};
+  list.style.setProperty("--result-rows", Math.max(1, published.results.length));
   published.results.forEach((person, index) => {
     const row = make("div", "published-result-row" + (person.rank <= 3 ? ` medal-place place-${person.rank}` : ""));
     const rank = make("div", "published-result-rank", medals[person.rank] || String(person.rank));
