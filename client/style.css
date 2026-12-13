@@ -269,3 +269,79 @@ body > .published-results[hidden] { display: none !important; }
   .published-results .published-result-name { font-size: clamp(9px, 1.65vh, 15px); }
   .published-results .published-result-score { font-size: clamp(9px, 1.6vh, 15px); }
 }
+
+
+/* Results are a compact modal confined to the question-board stage.
+   The header, question board geometry, and contestant strip remain visible. */
+.arena-stage > .published-results {
+  position:absolute;
+  z-index:30;
+  inset:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:clamp(5px,1.2vh,14px);
+  overflow:hidden;
+  background:rgba(1,8,24,.24);
+  backdrop-filter:blur(2px);
+}
+.arena-stage > .published-results[hidden] { display:none !important; }
+.arena-stage .results-card {
+  position:relative;
+  width:min(86%,860px);
+  height:min(88%,620px);
+  max-height:88%;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  padding:clamp(8px,1.15vh,14px) clamp(10px,1.3vw,18px);
+  border:2px solid #ffd34f;
+  border-radius:clamp(10px,1.2vw,18px);
+  background:linear-gradient(145deg,rgba(9,47,111,.985),rgba(3,18,48,.99));
+  box-shadow:0 12px 36px #000b,0 0 24px #168bff77;
+}
+.arena-stage .results-close {
+  position:absolute; right:7px; top:6px; z-index:2;
+  width:clamp(22px,3.4vh,34px); height:clamp(22px,3.4vh,34px);
+  border:1px solid #ff9c9c; border-radius:50%; background:#d92335; color:white;
+  font-size:clamp(16px,2.5vh,25px); font-weight:900; line-height:1; cursor:pointer;
+  box-shadow:0 2px 8px #0007;
+}
+.arena-stage .results-heading { flex:0 0 auto; margin:0 34px clamp(4px,.7vh,8px); text-align:center; }
+.arena-stage .results-heading h1 { margin:1px 0; color:#ffda69; font-size:clamp(15px,2.5vh,29px); line-height:1.05; }
+.arena-stage .results-heading .eyebrow { font-size:clamp(6px,.9vh,9px); }
+.arena-stage .results-heading p { margin:0; color:#c4d7f4; font-size:clamp(7px,1.05vh,11px); }
+.arena-stage .published-results-list {
+  --result-rows:1; --result-columns:1;
+  flex:1 1 auto; min-height:0; min-width:0; overflow:hidden;
+  display:grid; grid-auto-flow:column;
+  grid-template-columns:repeat(var(--result-columns),minmax(0,1fr));
+  grid-template-rows:repeat(var(--result-rows),minmax(0,1fr));
+  gap:clamp(2px,.35vh,5px) clamp(4px,.55vw,8px);
+}
+.arena-stage .published-result-row {
+  min-width:0; min-height:0; overflow:hidden;
+  display:grid; grid-template-columns:clamp(20px,3.2vh,34px) minmax(0,1fr) auto;
+  align-items:center; gap:clamp(3px,.45vw,7px);
+  padding:1px clamp(4px,.6vw,8px); border:1px solid #4777b3; border-radius:7px;
+  background:linear-gradient(100deg,#103b78,#09264f);
+}
+.arena-stage .published-result-rank { text-align:center; font-size:clamp(10px,1.8vh,19px); font-weight:900; }
+.arena-stage .published-result-name { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(8px,1.35vh,14px); }
+.arena-stage .published-result-school { display:none; }
+.arena-stage .published-result-score { white-space:nowrap; font-size:clamp(8px,1.35vh,14px); color:#ffdc57; }
+.arena-stage .published-result-row.place-1 { border-color:#ffd34f; background:linear-gradient(100deg,#70510d,#173765); }
+.arena-stage .published-result-row.place-2 { border-color:#c8d7e9; background:linear-gradient(100deg,#405b7b,#173765); }
+.arena-stage .published-result-row.place-3 { border-color:#d49b68; background:linear-gradient(100deg,#65432a,#173765); }
+.arena-stage .results-footer { flex:0 0 auto; margin-top:clamp(3px,.5vh,6px); text-align:center; color:#ffda69; font-size:clamp(6px,.9vh,10px); font-weight:900; letter-spacing:.5px; }
+@media (max-width:600px) {
+  .arena-stage > .published-results { padding:4px; }
+  .arena-stage .results-card { width:94%; height:90%; padding:6px; border-radius:9px; }
+  .arena-stage .results-heading { margin:0 27px 3px; }
+  .arena-stage .results-heading h1 { font-size:clamp(13px,2.2vh,22px); }
+  .arena-stage .published-result-row { grid-template-columns:clamp(17px,2.8vh,25px) minmax(0,1fr) auto; gap:2px; padding:1px 3px; border-radius:5px; }
+  .arena-stage .published-result-rank { font-size:clamp(9px,1.55vh,15px); }
+  .arena-stage .published-result-name,.arena-stage .published-result-score { font-size:clamp(7px,1.15vh,11px); }
+  .arena-stage .results-footer { font-size:6px; }
+}
