@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=results2">
+  <link rel="stylesheet" href="style.css?v=centered-results-modal">
 </head>
 <body>
   <div class="stage-glow" aria-hidden="true"></div>
@@ -37,15 +37,15 @@
         <div id="feedback" class="result-banner">Welcome to QuizArena</div>
       </div>
     </section>
+    <section id="publishedResults" class="published-results" hidden aria-live="polite" aria-label="Published competition results">
+      <div class="results-card panel" role="dialog" aria-modal="false" aria-labelledby="results-title">
+        <button type="button" class="results-close" id="closePublishedResults" aria-label="Close results">×</button>
+        <div class="results-heading"><span class="eyebrow">OFFICIAL COMPETITION RESULTS</span><h1 id="results-title">🏆 Final Rankings</h1><p id="results-event-name"></p></div>
+        <div id="published-results-list" class="published-results-list"></div>
+        <div class="results-footer">CONGRATULATIONS TO ALL CONTESTANTS</div>
+      </div>
+    </section>
   </main>
-
-  <section id="publishedResults" class="published-results" hidden aria-live="polite">
-    <div class="results-card panel">
-      <div class="results-heading"><span class="eyebrow">OFFICIAL COMPETITION RESULTS</span><h1>🏆 Final Rankings</h1><p id="results-event-name"></p></div>
-      <div id="published-results-list" class="published-results-list"></div>
-      <div class="results-footer">CONGRATULATIONS TO ALL CONTESTANTS</div>
-    </div>
-  </section>
 
   <section class="contestants-section panel">
     <div class="contestants-heading"><div class="gold-tab">CONTESTANTS</div><span class="eyebrow" id="contestant-count">0 PARTICIPANTS</span></div>
@@ -54,6 +54,6 @@
 
   <footer class="screen-footer"><span id="event">QuizArena</span><span class="connection-state"><i></i> AUDIENCE DISPLAY</span></footer>
   <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
-  <script src="audience.js?v=results1"></script>
+  <script src="audience.js?v=centered-results-modal"></script>
 </body>
 </html>
