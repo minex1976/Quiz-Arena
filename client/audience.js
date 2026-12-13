@@ -5,6 +5,12 @@ let tick = null, socket = null, refreshTimer = null, latestState = null, lastQue
 const $ = id => document.getElementById(id);
 const letters = ["A", "B", "C", "D", "E", "F"];
 
+const closeResultsButton = document.getElementById("closePublishedResults");
+if (closeResultsButton) closeResultsButton.addEventListener("click", () => {
+  const resultsPanel = document.getElementById("publishedResults");
+  if (resultsPanel) resultsPanel.hidden = true;
+});
+
 function make(tag, className, text) {
   const el = document.createElement(tag);
   if (className) el.className = className;
@@ -125,7 +131,11 @@ function renderPublishedResults(s) {
   const list = $("published-results-list");
   list.replaceChildren();
   const medals = {1:"🥇", 2:"🥈", 3:"🥉"};
-  list.style.setProperty("--result-rows", Math.max(1, published.results.length));
+  const total = published.results.length;
+  const columns = total > 24 ? 3 : total > 8 ? 2 : 1;
+  const rows = Math.ceil(total / columns);
+  list.style.setProperty("--result-rows", Math.max(1, rows));
+  list.style.setProperty("--result-columns", columns);
   published.results.forEach((person, index) => {
     const row = make("div", "published-result-row" + (person.rank <= 3 ? ` medal-place place-${person.rank}` : ""));
     const rank = make("div", "published-result-rank", medals[person.rank] || String(person.rank));
@@ -134,6 +144,8 @@ function renderPublishedResults(s) {
     if (person.school) details.append(make("small", "published-result-school", person.school));
     const score = make("strong", "published-result-score", `${Number(person.score || 0)} pts`);
     row.append(rank, details, score);
+    row.style.gridColumn = String(Math.floor(index / rows) + 1);
+    row.style.gridRow = String((index % rows) + 1);
     list.appendChild(row);
   });
 }
